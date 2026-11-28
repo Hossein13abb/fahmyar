@@ -81,12 +81,29 @@ def test_normalize_applies_symbol_cleanup_and_single_question():
     assert "$AB$$AB$" not in mcq["text"]
 
 
+def test_quality_fixes_replace_heavy_philosophical_wording():
+    from ai.stage_chain import apply_quality_fixes
+
+    item = {
+        "order": 1,
+        "exam_type": "philosophy",
+        "stage_title": "کالبدشکافی قیود و فرضیات",
+        "text": "چرا این شرط لازم است؟",
+        "expected_logic": "تباین دو حالت",
+    }
+    fixed = apply_quality_fixes(item)
+    assert "کالبدشکافی" not in fixed["stage_title"]
+    assert fixed["stage_title"] == "بررسی قیود و فرضیات"
+    assert "تباین" not in fixed["expected_logic"]
+    assert "تفاوت" in fixed["expected_logic"]
+
+
 def test_math_fallback_forbidden_words_are_formula_only():
     items = fallback_stages(MathConcept())
     for item in items:
         if item["exam_type"] == "feynman_synthesis":
             assert item["forbidden_words"] == list(MATH_FORBIDDEN_WORDS)
-            for primitive in ("وتر", "کمان", "قطر", "زاویه", "دایره", "راس", "ضلع"):
+            for primitive in ("وتر", "کمان", "قطر", "زاویه", "دایره", "راس", "ضلع", "خط", "نقطه"):
                 assert primitive not in item["forbidden_words"]
 
 
@@ -97,6 +114,8 @@ def test_math_prompt_states_the_quality_rules():
     assert "ABAB" in prompt  # در بخشِ ممنوعیتِ نگارشی
     assert "نام قضیه" in prompt
     assert "اجزای اولیهٔ هندسی" in prompt
+    assert "زبانِ ساده و روانِ کتابِ درسی" in prompt
+    assert "خط، نقطه" in prompt
 
 
 class _Resp:
