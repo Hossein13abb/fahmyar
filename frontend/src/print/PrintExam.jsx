@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import MathText from '../components/MathText.jsx'
+import { subjectFa } from '../utils/faNumbers.js'
 
 /**
  * نقطهٔ ورودِ مخصوصِ رندرِ چاپ/PDF.
@@ -57,7 +58,7 @@ function MetaTable({ meta }) {
   const rows = [
     ['پایه', meta.grade_label],
     ['رشته', meta.major],
-    ['درس', meta.subject_label],
+    ['درس', subjectFa(meta.subject_label)],
     ['مبحث', meta.topic],
     ['تعداد سؤال‌ها', `${faDigits(meta.question_count)} سؤال چهارگزینه‌ای`],
     ['زمان آزمون', `${faDigits(meta.duration_minutes)} دقیقه`],
@@ -115,7 +116,7 @@ function QuestionBlock({ q, index }) {
         {q.subject ? (
           <>
             <span className="print-dot">·</span>
-            <span>{q.subject}</span>
+            <span>{subjectFa(q.subject)}</span>
           </>
         ) : null}
         {difficulty ? (

@@ -8,6 +8,7 @@
 """
 from __future__ import annotations
 
+import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
@@ -58,7 +59,7 @@ def test_resolve_subject_display_falls_back_to_topic_prefix():
         name="یاخته",
         core_propositions=[],
     )
-    assert resolve_subject_display(bio) == "biology"
+    assert resolve_subject_display(bio) == "زیست‌شناسی"
 
 
 def test_resolve_concept_stores_actual_subject_for_new_rows():
@@ -91,3 +92,28 @@ def test_resolve_concept_stores_actual_subject_for_new_rows():
     )
     assert c_phy.subject == "physics"
     assert c_chem.subject == "chemistry"
+
+
+@pytest.mark.parametrize(
+    ("slug", "fa"),
+    [
+        ("geometry", "هندسه"),
+        ("geometry-10", "هندسه"),
+        ("geometry-11", "هندسه"),
+        ("math", "ریاضی"),
+        ("math-12-exp", "ریاضی"),
+        ("calculus", "حسابان"),
+        ("calculus-11", "حسابان"),
+        ("discrete-12", "ریاضیات گسسته"),
+        ("statistics-11", "آمار و احتمال"),
+        ("physics", "فیزیک"),
+        ("chemistry", "شیمی"),
+        ("biology", "زیست‌شناسی"),
+        ("زیست‌شناسی", "زیست‌شناسی"),
+    ],
+)
+def test_subject_display_name_maps_slugs_to_persian(slug: str, fa: str):
+    """هیچ اسلاگِ انگلیسی نباید در کارت‌های تاریخچه/کارنامه به کاربر برسد."""
+    from curriculum_bridge import subject_display_name
+
+    assert subject_display_name(slug) == fa

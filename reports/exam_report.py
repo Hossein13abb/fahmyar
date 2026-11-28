@@ -15,6 +15,7 @@ from typing import Any, Optional
 
 from sqlalchemy.orm import Session
 
+from curriculum_bridge import subject_display_name
 from models.concept import Concept, ConceptDependency
 from models.question import AssessmentSession, EvidenceStatus, STATUS_FA
 from ai.brand_terms import PUBLIC_STAGE_TITLES, scrub_deep
@@ -338,12 +339,9 @@ def _subject_grade_label(concept: Concept | None) -> str:
     """«فیزیک یازدهم • فصل جریان الکتریکی» — از متادیتای مفهوم."""
     if concept is None:
         return "مبحثِ فعلی"
-    subject = {
-        "physics": "فیزیک",
-        "chemistry": "شیمی",
-        "math": "ریاضی",
-        "biology": "زیست",
-    }.get(str(concept.subject or "").lower(), str(concept.subject or "").strip())
+    # نگاشتِ مرکزی (curriculum_bridge) — نه یک دیکشنریِ محلی که «geometry»
+    # و «calculus» را نمی‌شناخت و اسلاگِ خام را در کارنامه/PDF چاپ می‌کرد.
+    subject = subject_display_name(concept.subject)
     grade = str(concept.grade or "").strip()
     grade_fa = {str(i): g for i, g in zip(range(1, 13), [
         "اول", "دوم", "سوم", "چهارم", "پنجم", "ششم", "هفتم", "هشتم",

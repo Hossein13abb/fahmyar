@@ -17,7 +17,7 @@ import {
 } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
 import ExamBuilder from './ExamBuilder'
-import { toFarsiNumber, subjectFa } from '../utils/faNumbers'
+import { toFarsiNumber, subjectLabel } from '../utils/faNumbers'
 import client, { friendlyError } from '../api/client'
 
 // ── دادهٔ واقعی — از GET /api/teacher/student-results (SQLite + خروجی موتور ECD) ──
@@ -250,7 +250,7 @@ export default function SchoolStaffDashboard() {
                           </div>
                         </td>
                         <td className="px-5 py-3">
-                          <p className="font-bold text-slate-700">{row.subject ? subjectFa(row.subject) : '—'}</p>
+                          <p className="font-bold text-slate-700">{row.subject ? subjectLabel(row) : '—'}</p>
                           <p className="max-w-[16rem] truncate text-[10px] font-medium text-slate-400" title={row.concept_name ?? ''}>
                             {row.concept_name ?? 'هنوز آزمونی ثبت نشده'}
                           </p>

@@ -54,6 +54,50 @@ _SUBJECT_ID_PREFIX_TO_SLUG = (
     ("math", "math"),
 )
 
+#: نگاشتِ استانداردِ اسلاگِ درس (و شناسهٔ کتاب) → نامِ فارسیِ کتاب درسی.
+#: هر جای سامانه که نامِ درس به کاربر نشان داده می‌شود باید از همین عبور کند؛
+#: وگرنه کارتِ تاریخچه/کارنامه اسلاگِ خامِ «geometry» را چاپ می‌کند.
+SUBJECT_SLUG_TO_FA: dict[str, str] = {
+    "math": "ریاضی",
+    "mathematics": "ریاضی",
+    "calculus": "حسابان",
+    "geometry": "هندسه",
+    "discrete": "ریاضیات گسسته",
+    "statistics": "آمار و احتمال",
+    "probability": "آمار و احتمال",
+    "physics": "فیزیک",
+    "chemistry": "شیمی",
+    "biology": "زیست‌شناسی",
+    "experimental": "علوم تجربی",
+    "literature": "ادبیات فارسی",
+    "english": "زبان انگلیسی",
+    "arabic": "عربی",
+}
+
+#: نام‌های فارسیِ خودِ کتاب‌ها هم باید همین‌طور بمانند (نه اسلاگ).
+_PERSIAN_SUBJECTS = frozenset(SUBJECT_SLUG_TO_FA.values())
+
+
+def subject_display_name(value: Any) -> str:
+    """اسلاگ یا شناسهٔ درس را به نامِ فارسیِ کتاب برمی‌گرداند.
+
+    ورودی‌های پشتیبانی‌شده: ``geometry``، ``geometry-10``، ``math-11-exp``،
+    ``زیست‌شناسی`` (دست‌نخورده)، مقدارِ خالی (رشتهٔ خالی). مقدارِ ناشناخته
+    همان‌طور که آمده برمی‌گردد تا هیچ‌وقت متنِ خالی در UI ننشیند.
+    """
+    raw = str(value or "").strip()
+    if not raw:
+        return ""
+    if raw in _PERSIAN_SUBJECTS:
+        return raw
+    key = raw.lower().replace("_", "-")
+    if key in SUBJECT_SLUG_TO_FA:
+        return SUBJECT_SLUG_TO_FA[key]
+    # شناسهٔ کتاب: geometry-11 ، math-12-exp ، calculus-12 ، …
+    base = key.split("-", 1)[0]
+    return SUBJECT_SLUG_TO_FA.get(base, raw)
+
+
 _BOOK_TITLE_TO_FA = (
     ("فیزیک", "فیزیک"),
     ("شیمی", "شیمی"),
@@ -106,7 +150,7 @@ def resolve_subject_display(concept: Optional[Concept]) -> Optional[str]:
         return None
     raw = str(concept.subject or "").strip()
     if raw not in ("mathematics", "experimental"):
-        return raw or None
+        return subject_display_name(raw) or None
 
     # ۱. جست‌وجو در گزارهٔ «جایگاهِ این مفهوم در کتابِ ...»
     props = concept.core_propositions or []
@@ -119,9 +163,9 @@ def resolve_subject_display(concept: Optional[Concept]) -> Optional[str]:
     topic = str(concept.topic or "").strip().lower()
     for prefix, slug in _SUBJECT_ID_PREFIX_TO_SLUG:
         if topic.startswith(prefix):
-            return slug
+            return subject_display_name(slug)
 
-    return raw
+    return subject_display_name(raw)
 
 
 def _slug(text: str) -> str:

@@ -126,4 +126,6 @@ def test_subjectfa_fallback_is_not_silent():
     «—» برگردانیم، این تست باید عوض شود — آگاهانه، نه تصادفی.
     """
     src = (ROOT / "frontend" / "src" / "utils" / "faNumbers.js").read_text(encoding="utf-8")
-    assert "?? s" in src, "fallbackِ subjectFa عوض شده؛ این تست را بازبینی کن"
+    # فاز ۳۹: پیش از fallback، شناسهٔ کتاب (geometry-11) به اسلاگِ پایه تبدیل
+    # می‌شود؛ ولی قراردادِ «مقدارِ ناشناخته دست‌نخورده» حفظ شده است.
+    assert "?? raw" in src, "fallbackِ subjectFa عوض شده؛ این تست را بازبینی کن"

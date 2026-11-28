@@ -26,7 +26,7 @@ from models.user import User
 from reports.exam_report import build_exam_report
 from reports.fa_map import scrub_english_leaks
 from reports.report_generator import build_report
-from curriculum_bridge import resolve_concept, resolve_subject_display
+from curriculum_bridge import resolve_concept, resolve_subject_display, subject_display_name
 from reports.report_pdf import build_report_pdf
 from reports.session_status import COMPREHENSION_LABELS, comprehension_status, is_exam_session
 
@@ -102,7 +102,10 @@ class SubmitTestRequest(BaseModel):
 def _concept_dict(c: Concept, include_propositions: bool = True) -> dict[str, Any]:
     data = {
         "id": c.id,
+        # اسلاگِ خام برای فیلتر/منطقِ کلاینت می‌ماند؛ هر جا نمایش داده می‌شود
+        # باید از ``subject_label`` (فارسی) استفاده شود.
         "subject": c.subject,
+        "subject_label": subject_display_name(c.subject),
         "grade": c.grade,
         "chapter": c.chapter,
         "topic": c.topic,
@@ -864,7 +867,8 @@ def list_concepts(
         .order_by(Concept.chapter, Concept.id)
         .all()
     )
-    return {"subject": subject.lower(), "grade": grade, "count": len(concepts),
+    return {"subject": subject.lower(), "subject_label": subject_display_name(subject),
+            "grade": grade, "count": len(concepts),
             "concepts": [_concept_dict(c, include_propositions=(user.role != "student")) for c in concepts]}
 
 

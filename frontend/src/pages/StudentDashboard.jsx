@@ -32,7 +32,7 @@ import LoadingSpinner from '../components/LoadingSpinner'
 import CustomDropdown from '../components/CustomDropdown'
 import CurriculumCascader from '../components/CurriculumCascader'
 import { TOTAL_CONCEPTS } from '../lib/curriculum/iranHighSchoolCurriculum'
-import { toFarsiNumber, subjectFa } from '../utils/faNumbers'
+import { toFarsiNumber, subjectFa, subjectLabel } from '../utils/faNumbers'
 
 const SUBJECTS = [
   { value: 'math', label: 'ریاضی', Icon: Sigma },
@@ -499,7 +499,7 @@ export default function StudentDashboard() {
                 placeholder="— یک مفهوم انتخاب کن —"
                 options={[
                   { value: '', label: '— یک مفهوم انتخاب کن —' },
-                  ...allConcepts.map((c) => ({ value: c.id, label: `${c.name} · ${subjectFa(c.subject)}` })),
+                  ...allConcepts.map((c) => ({ value: c.id, label: `${c.name} · ${subjectLabel(c)}` })),
                 ]}
               />
             </div>
@@ -569,7 +569,7 @@ export default function StudentDashboard() {
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="min-w-0 text-[12px] font-black leading-6 text-brand-950">
-                    <span className="text-brand-600">{h.subject ? subjectFa(h.subject) : '—'}</span> · {h.concept_name}
+                    <span className="text-brand-600">{h.subject ? subjectLabel(h) : '—'}</span> · {h.concept_name}
                   </span>
                   <span className={`chip ring-1 ${HISTORY_CHIP[h.comprehension] ?? HISTORY_CHIP.insufficient}`}>
                     {h.comprehension_label}

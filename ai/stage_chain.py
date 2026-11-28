@@ -77,6 +77,11 @@ STAGE_TITLES: dict[str, str] = {
 
 STAGE_TITLES_FA: dict[int, str] = dict(PUBLIC_STAGE_TITLES)
 
+#: کلماتِ ممنوعهٔ مرحلهٔ ۵ در ریاضیات و هندسه — فقط واژه‌های فرمولی.
+#: اجزای اولیهٔ هندسی (وتر، کمان، قطر، زاویه، دایره، راس، ضلع) هرگز ممنوع
+#: نمی‌شوند؛ بدونِ آن‌ها توصیفِ هندسی ناممکن است.
+MATH_FORBIDDEN_WORDS: tuple[str, ...] = ("فرمول", "رابطه جبری", "محاسبه عددی", "نام قضیه")
+
 
 # ---------------------------------------------------------------------------
 # قالبِ پرامپت
@@ -597,17 +602,22 @@ _MATH_BOOKLET_PROMPT = r"""
 
 ── ساختارِ ۱۰ سؤال ──
 مرحلهٔ ۱ — کالبدشکافی قیود و تمایز مفاهیم (سؤال ۱ و ۲، exam_type: "philosophy")
-• سؤال ۱: چرا شرطِ کلیدیِ صورتِ قضیه/تعریف ضروری است و اگر حذف شود چه نقضی رخ می‌دهد؟ یک حالتِ نقضِ وصفی توصیف شود.
-• سؤال ۲: تفاوتِ دو مفهومِ دوقلوی همین مبحث چیست؟ (مثلاً زاویهٔ مرکزی و محاطی، وتر و کمان، تشابه و تجانس، پیوستگی و مشتق‌پذیری)
-⛔ هر سؤال فقط یک پرسش؛ در این مرحله هیچ عدد و هیچ فرمولی نیاورید.
+• سؤال ۱: کدام شرط در صورتِ قضیه/تعریف ضروری است و اگر آن شرط برقرار نباشد، با یک مثالِ ساده چه چیزی خراب می‌شود؟
+• سؤال ۲: تفاوتِ دو مفهومِ نزدیک به هم در همین مبحث چیست؟ (مثلاً زاویهٔ مرکزی و محاطی، وتر و کمان، تشابه و تجانس)
+⛔ زبانِ کتابِ درسیِ دهم و یازدهم: شفاف و روزمره. واژه‌های سنگینِ فلسفی مثل «نقضِ وصفی»، «تباین»، «کالبدشکافی» و «فرضِ متعالی» ممنوع.
+⛔ قاعدهٔ تک‌پرسشی: در هر سؤال فقط **یک** علامت «؟» و فقط یک چالش. دو پرسشِ چسبیده با «و» یا «همچنین» ممنوع.
+⛔ در این مرحله هیچ عدد و هیچ فرمولی نیاورید.
 
 مرحلهٔ ۲ — مسئلهٔ استانداردِ تحلیلی (سؤال ۳ و ۴، exam_type: "mask_mcq")
 • دو تستِ چهارگزینه‌ای در سطحِ کتاب/کنکور با فیلدهای "options" (دقیقاً ۴ رشته) و "correct_option_index" (۰ تا ۳ — از صفر شروع می‌شود). متنِ سؤال هرگز گزینه‌ها را تکرار نکند.
 • هر تست یک دادهٔ انحرافیِ معقول داشته باشد که در حل به کار نمی‌آید؛ به هیچ وجه نگویید کدام داده بی‌اثر است.
 • دو تست دو رابطه/قانونِ متفاوت را بسنجند، نه تکرارِ هم با عددِ دیگر.
+⛔ نمادها تمیز و استانداردند: هر جفت‌حرف مثل $AB$ یا $CD$ در هر جمله فقط یک‌بار نوشته می‌شود؛ «$AB$$AB$»، «ABAB» و «CDCD» خطای نگارشی است.
 
 مرحلهٔ ۳ — رفتارِ پویا و شرایطِ مرزی (سؤال ۵ و ۶، exam_type: "perturbation")
-• یک نقطه، وتر، زاویه یا پارامتر به سمتِ مقدارِ حدی برود (صفر، بی‌نهایت، انطباق، تبدیلِ وتر به قطر، مماس شدنِ قاطع) و دانش‌آموز رفتارِ سیستم را مرحله‌به‌مرحله توصیف کند.
+• تغییر باید پیوسته و فیزیکی ممکن باشد؛ صورتِ سؤال نباید تناقضِ مفهومی داشته باشد (مثلاً «وترِ ثابت که سرش جابه‌جا می‌شود» بی‌معناست).
+• نمونهٔ درست ۱: «نقطهٔ رأسِ یک زاویهٔ محاطی روی کمانِ دایره حرکت می‌کند و به سرِ وتر نزدیک می‌شود؛ اندازهٔ زاویه چه رفتاری نشان می‌دهد؟»
+• نمونهٔ درست ۲: «وترِ یک دایره به‌تدریج از مرکز فاصله می‌گیرد و به لبه نزدیک می‌شود؛ طولِ وتر و فاصلهٔ آن از مرکز چه رابطه‌ای پیدا می‌کنند؟»
 • دو سؤال دو نقطهٔ متفاوت از پیکربندی را دستکاری کنند.
 ⛔ در این مرحله هم بدونِ عدد و بدونِ فرمول بنویسید؛ شرط‌های حدی را صریح بگویید.
 
@@ -618,7 +628,7 @@ _MATH_BOOKLET_PROMPT = r"""
 
 مرحلهٔ ۵ — مدل‌سازیِ فضایی و کاربردِ واقعی (سؤال ۹ و ۱۰، exam_type: "feynman_synthesis")
 • یک موقعیتِ واقعی/فضایی توصیف کنید (زاویهٔ دیدِ دوربین، بازتابِ نور، یافتنِ مرکزِ دایره بدونِ پرگار، کوتاه‌ترین مسیر، سایه، افقِ دید) و بخواهید با مدلِ هندسی/جبری توضیح دهد.
-• هر سؤال فیلدِ "forbidden_words" با ۴ تا ۶ واژهٔ فرمولیِ مخصوصِ همان سؤال داشته باشد؛ دو فهرست باید با هم متفاوت باشند.
+• فیلدِ "forbidden_words" در ریاضی فقط واژه‌های فرمولی است: ["فرمول", "رابطه جبری", "محاسبه عددی", "نام قضیه"]. هرگز اجزای اولیهٔ هندسی (وتر، کمان، قطر، زاویه، دایره، راس، ضلع) را ممنوع نکنید — بدونِ آن‌ها توصیفِ هندسی ممکن نیست.
 
 ── قواعدِ قطعیِ خروجی ──
 ۷. فقط JSON معتبر؛ هیچ متن، Markdown یا ``` پیش و پس از آن نباشد.
@@ -669,12 +679,12 @@ _MATH_BOOKLET_PROMPT = r"""
     {"order": 9, "exam_type": "feynman_synthesis", "stage_title": "مدل‌سازی فضایی و کاربرد واقعی",
      "text": "متنِ سؤالِ کاربردِ واقعی...", "difficulty": "hard", "cognitive_type": "combined",
      "options": null, "correct_option_index": null,
-     "forbidden_words": ["واژه ۱", "واژه ۲", "واژه ۳", "واژه ۴"],
+     "forbidden_words": ["فرمول", "رابطه جبری", "محاسبه عددی", "نام قضیه"],
      "expected_logic": "...", "mapped_propositions": []},
     {"order": 10, "exam_type": "feynman_synthesis", "stage_title": "تجسم شهودی",
      "text": "متنِ سؤالِ تجسم...", "difficulty": "hard", "cognitive_type": "combined",
      "options": null, "correct_option_index": null,
-     "forbidden_words": ["واژه ۵", "واژه ۶", "واژه ۷", "واژه ۸"],
+     "forbidden_words": ["فرمول", "رابطه جبری", "محاسبه عددی", "نام قضیه"],
      "expected_logic": "...", "mapped_propositions": []}
   ]
 }
@@ -943,20 +953,71 @@ FATAL_QUALITY_ISSUES = frozenset(
 )
 
 
+#: جفتِ نمادهای تکراری بیرون از فرمول: ABAB / CDCD / ABCABC
+_REPEATED_LETTER_PAIR = re.compile(r"(?<![A-Za-z])([A-Z]{1,3})\1(?![A-Za-z])")
+#: دو فرمولِ یکسانِ چسبیده: ``$AB$ $AB$``
+_DOUBLE_DOLLAR_PAIR = re.compile(r"\$([^$]{1,12})\$\s*\$([^$]{1,12})\$")
+#: محتوای تکرارشدهٔ یک فرمول: ``$ABAB$``
+_MATH_TOKEN_RE = re.compile(r"\$([A-Za-z]{2,6})\$")
+
+
+def _dedupe_math_symbols(text: str) -> str:
+    """تکرارِ حروف و متغیرهای لاتک را جمع می‌کند (ABAB→AB، $AB$$AB$→$AB$).
+
+    ریشهٔ باگ: مدل در تست‌ها گاهی جفت‌حرف را دو بار پشتِ هم می‌نویسد و
+    نمایشِ ریاضی به‌هم‌ریخته می‌شود. فقط الگوهای **تکرارِ عیناً یکسان** جمع
+    می‌شوند؛ هیچ نمادِ معناداری حذف نمی‌شود.
+    """
+    out = str(text or "")
+
+    def _same_pair(match: re.Match) -> str:
+        if match.group(1) == match.group(2):
+            return f"${match.group(1)}$"
+        return match.group(0)
+
+    def _halved(match: re.Match) -> str:
+        body = match.group(1)
+        half = len(body) // 2
+        if body[:half] == body[half:]:
+            return f"${body[:half]}$"
+        return match.group(0)
+
+    out = _DOUBLE_DOLLAR_PAIR.sub(_same_pair, out)
+    out = _MATH_TOKEN_RE.sub(_halved, out)
+    out = _REPEATED_LETTER_PAIR.sub(r"\1", out)
+    return out
+
+
+def _single_question(text: str) -> str:
+    """صورتِ سؤالِ مرحلهٔ ۱ را به یک پرسش محدود می‌کند.
+
+    پرامپت «یک علامت سؤال» می‌خواهد، ولی مدل گاهی دو چالش را با «و» به هم
+    می‌چسباند؛ دانش‌آموز یکی را جواب می‌دهد و یکی را جا می‌گذارد و سنجش
+    بی‌معنا می‌شود. برشِ قطعی روی نخستین «؟» امن‌ترین اصلاح است.
+    """
+    body = str(text or "")
+    marks = [i for i, ch in enumerate(body) if ch in "؟?"]
+    if len(marks) <= 1:
+        return body
+    return body[: marks[0] + 1].strip()
+
+
 def apply_quality_fixes(item: dict[str, Any]) -> dict[str, Any]:
     """اصلاح‌های ایمن و موضعی؛ هیچ‌کدام محتوای علمی را بازنویسی نمی‌کند."""
     for key in ("text", "expected_logic", "stage_title"):
         if isinstance(item.get(key), str):
-            item[key] = fix_terminology(item[key])
+            item[key] = _dedupe_math_symbols(fix_terminology(item[key]))
     if isinstance(item.get("options"), list):
         item["options"] = [
-            fix_terminology(str(o)) if isinstance(o, str) else o
+            _dedupe_math_symbols(fix_terminology(str(o))) if isinstance(o, str) else o
             for o in item["options"]
         ]
     if isinstance(item.get("forbidden_words"), list):
         item["forbidden_words"] = [
             fix_terminology(str(w)) for w in item["forbidden_words"]
         ]
+    if item.get("exam_type") == "philosophy" and isinstance(item.get("text"), str):
+        item["text"] = _single_question(item["text"])
     return item
 
 
@@ -1159,8 +1220,8 @@ def normalize_stage_items(items: Any) -> list[dict[str, Any]]:
 #: متن‌های قطعیِ ریاضی برای قالبِ اضطراری — بدونِ تاریخِ علم و بدونِ تمثیلِ کودک.
 _MATH_FALLBACK_TEXTS: dict[int, str] = {
     1: (
-        "در قضیه یا مفهوم «{concept}»، چه فرضیات، شروط یا قیودی الزامی هستند؟ "
-        "اگر یکی از این قیود حذف شود، چه نقض یا تناقضی به وجود می‌آید؟"
+        "در قضیه یا مفهوم «{concept}»، چه قیودی الزامی هستند و اگر یکی از آن‌ها "
+        "حذف شود با یک مثالِ ساده چه چیزی خراب می‌شود؟"
     ),
     2: (
         "تفاوت بنیادین «{concept}» با مفاهیم دوقلو یا حالت‌های خاص آن را با دلیل منطقی شرح بده."
@@ -1243,6 +1304,8 @@ def _apply_math_fallback(concept, item: dict[str, Any]) -> dict[str, Any]:
     mcq = _MATH_FALLBACK_OPTIONS.get(order)
     if mcq:
         item["options"], item["correct_option_index"] = list(mcq[0]), mcq[1]
+    if order in (9, 10):
+        item["forbidden_words"] = list(MATH_FORBIDDEN_WORDS)
     return item
 
 
@@ -1387,6 +1450,12 @@ async def generate_stage_chain(
             )
             model_name, cost = resp.model_name, resp.total_cost_usd
             items = normalize_stage_items(_extract_questions(resp.text))
+            math_domain = is_math_concept(concept)
+            if math_domain:
+                # در ریاضی، ممنوعیت فقط فرمولی است؛ اجزای هندسی هرگز ممنوع نمی‌شوند.
+                for candidate in items:
+                    if candidate.get("exam_type") == "feynman_synthesis":
+                        candidate["forbidden_words"] = list(MATH_FORBIDDEN_WORDS)
             # سؤالی که ایرادِ کشنده دارد (مثلاً MCQ با سه گزینه) حذف می‌شود تا
             # جایش با قالبِ قطعیِ همان ترتیب پر شود؛ سؤالِ بی‌کیفیت تحویل نمی‌شود.
             kept: list[dict[str, Any]] = []

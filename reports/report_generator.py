@@ -12,6 +12,7 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from config import settings
+from curriculum_bridge import subject_display_name
 from models.concept import Concept
 from models.question import AssessmentSession, EvidenceStatus
 
@@ -304,7 +305,7 @@ _DIM_STATUS = {
 def build_report(db: Session, session: AssessmentSession) -> dict[str, Any]:
     concept = db.query(Concept).filter(Concept.id == session.concept_id).first() if session.concept_id else None
     concept_name = concept.name if concept else "نامشخص"
-    subject = concept.subject if concept else ""
+    subject = subject_display_name(concept.subject) if concept else ""
     grade = concept.grade if concept else ""
 
     if session.trigger_type == "topic_selection":

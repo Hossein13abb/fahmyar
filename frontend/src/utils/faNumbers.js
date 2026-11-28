@@ -5,21 +5,49 @@
 const FA = '۰۱۲۳۴۵۶۷۸۹'
 export const toFarsiNumber = (n) => String(n ?? '').replace(/\d/g, (d) => FA[d])
 
-/** برچسب فارسی درس‌ها برای نمایش (جایگزین مقدار فنی لاتین) */
+/**
+ * برچسب فارسی درس‌ها برای نمایش (جایگزین مقدار فنی لاتین).
+ *
+ * بک‌اند ممکن است اسلاگ (`geometry`)، شناسهٔ کتاب (`geometry-11`،
+ * `math-12-exp`) یا نامِ رشته (`mathematics` / `experimental`) بفرستد.
+ * هر سه باید به نامِ فارسیِ کتاب برسند؛ وگرنه کارتِ تاریخچه «geometry»
+ * چاپ می‌کند.
+ */
 export const SUBJECT_FA = {
   math: 'ریاضی',
-  // «mathematics» و «experimental» نامِ **رشته**‌اند، نه درس: وقتی مفهوم از
-  // انتخاب‌گرِ کوریکولوم ساخته می‌شود، curriculum_bridge مقدارِ subject را
-  // با نامِ رشته پر می‌کند (MAJOR_TO_DB_SUBJECT). بدونِ این دو کلید،
-  // subjectFa به مقدارِ خامِ انگلیسی برمی‌گشت و در کارتِ تاریخچه
-  // «mathematics» دیده می‌شد.
   mathematics: 'ریاضی',
-  experimental: 'علوم تجربی',
+  calculus: 'حسابان',
+  geometry: 'هندسه',
+  discrete: 'ریاضیات گسسته',
+  statistics: 'آمار و احتمال',
+  probability: 'آمار و احتمال',
   physics: 'فیزیک',
   chemistry: 'شیمی',
   biology: 'زیست‌شناسی',
+  experimental: 'علوم تجربی',
   literature: 'ادبیات فارسی',
   english: 'زبان انگلیسی',
   arabic: 'عربی',
 }
-export const subjectFa = (s) => SUBJECT_FA[String(s || '').toLowerCase()] ?? s
+
+const PERSIAN_SUBJECTS = new Set(Object.values(SUBJECT_FA))
+
+/** اسلاگ/شناسهٔ درس → نامِ فارسیِ کتاب؛ مقدارِ ناشناخته دست‌نخورده می‌ماند. */
+export const subjectFa = (s) => {
+  const raw = String(s ?? '').trim()
+  if (!raw) return ''
+  if (PERSIAN_SUBJECTS.has(raw)) return raw
+  const key = raw.toLowerCase().replace(/_/g, '-')
+  if (SUBJECT_FA[key]) return SUBJECT_FA[key]
+  // شناسهٔ کتاب: geometry-11 ، math-12-exp ، calculus-12 ، statistics-11
+  const base = key.split('-')[0]
+  return SUBJECT_FA[base] ?? raw
+}
+
+/**
+ * ردیف/کارتِ حاوی معلوماتِ درس → برچسبِ فارسی.
+ * اولویت با `subject_label`ِ بک‌اند است (از قبل فارسی) و در نبودش
+ * `subject` خام با `subjectFa` ترجمه می‌شود.
+ */
+export const subjectLabel = (row) =>
+  subjectFa(row?.subject_label ?? row?.subject ?? '')

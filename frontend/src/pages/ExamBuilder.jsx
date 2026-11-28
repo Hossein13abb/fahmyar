@@ -31,7 +31,7 @@ import remarkMath from 'remark-math'
 import rehypeKatex from 'rehype-katex'
 import 'katex/dist/katex.min.css'
 import MathText from '../components/MathText'
-import { toFarsiNumber } from '../utils/faNumbers'
+import { toFarsiNumber, subjectFa } from '../utils/faNumbers'
 import client, { friendlyError } from '../api/client'
 
 const FIELDS = [
@@ -1197,7 +1197,7 @@ export default function ExamBuilder({ embedded = false }) {
                         <div className="flex items-center gap-2">
                           <span className="flex h-7 w-7 items-center justify-center rounded-xl bg-brand-700 text-[12px] font-black text-white">{fmtFa(idx + 1)}</span>
                           {q.subject && (
-                            <span className="chip bg-sky-50 text-sky-800 ring-1 ring-sky-200">{toFarsiNumber(q.subject)}</span>
+                            <span className="chip bg-sky-50 text-sky-800 ring-1 ring-sky-200">{subjectFa(q.subject)}</span>
                           )}
                           <label className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-black text-emerald-800 ring-1 ring-emerald-200 transition hover:bg-emerald-100">
                             <span>سطح:</span>

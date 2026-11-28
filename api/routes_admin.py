@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from api.routes_auth import get_current_user, require_roles
 from api.routes_assessment import _concept_dict
+from curriculum_bridge import resolve_subject_display
 from engine.session_manager import question_to_teacher_dict
 from models.ai_log import AIUsageLog
 from models.concept import Concept
@@ -254,7 +255,7 @@ def student_results(
                     "last_session_id": latest.id,
                     "concept_id": latest.concept_id,
                     "concept_name": concept.name if concept else None,
-                    "subject": concept.subject if concept else None,
+                    "subject": resolve_subject_display(concept),
                     "session_status": latest.status,
                     "comprehension": comprehension,
                     "comprehension_label": COMPREHENSION_LABELS[comprehension],
