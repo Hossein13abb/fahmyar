@@ -13,13 +13,13 @@
 from __future__ import annotations
 
 import asyncio
-
+import json
 import re
 from typing import Any, Optional
 
 from ai.booklet_cache import booklet_cache_key, get_cached_booklet, put_cached_booklet
 from ai.brand_terms import PUBLIC_STAGE_BY_TYPE, PUBLIC_STAGE_TITLES
-from ai.json_sanitize import extract_json_object
+from ai.json_sanitize import extract_json_object, extract_json_object_resilient
 from ai.model_abstraction import get_router
 from ai.prompt_safe import fill
 
@@ -437,6 +437,106 @@ def _stringify(value: Any) -> str:
     return str(value).strip()
 
 
+# ---------------------------------------------------------------------------
+# پارسِ ضدضربهٔ JSONِ لاتک‌دار
+# ---------------------------------------------------------------------------
+#: فنس‌های Markdownِ اطرافِ JSON.
+_FENCE_JSON_RE = re.compile(r"```(?:json|JSON|Json)?\s*(.*?)```", re.DOTALL)
+
+
+def _clean_latex_json(raw_text: str) -> str:
+    """بک‌اسلش‌های تکیِ لاتک را دوگانه می‌کند تا ``json.loads`` ساختار را نخورد.
+
+    چرا لازم است: مدل غالباً ``\frac``، ``\angle``، ``\theta`` را تک‌بک‌اسلشی
+    می‌نویسد. ``json.loads`` آن را یا خطای ``Invalid \\escape`` می‌دهد یا — بدتر —
+    ``\f``/``\t``/``\b`` را کاراکترِ کنترلی می‌بلعد و متنِ ریاضی خراب می‌شود.
+    این‌جا فقط بک‌اسلش‌های **تکی** دوگانه می‌شوند؛ ``\\frac`` از قبل‌دوگانه و
+    اسکیپ‌های ``\\"`` دست‌نخورده می‌مانند.
+    """
+    text = str(raw_text or "").strip()
+    fence = _FENCE_JSON_RE.search(text)
+    if fence:
+        text = fence.group(1).strip()
+    first = text.find("{")
+    last = text.rfind("}")
+    if first != -1 and last > first:
+        text = text[first : last + 1]
+    # دستورهای لاتک: \frac → \\frac ، \angle → \\angle
+    text = re.sub(r"(?<!\\)\\(?!\\)([a-zA-Z]+)", r"\\\\\1", text)
+    # بک‌اسلشِ تنها پیش از نمادهای غیرحرفی: \, \; \{ \} \%
+    text = re.sub(r'(?<!\\)\\(?![\\a-zA-Z"])', r"\\\\", text)
+    return text
+
+
+def _safe_parse_json(raw_text: str) -> Any:
+    """JSONِ خروجیِ مدل را با چند مسیرِ مستقل پارس می‌کند (هرگز استثنا نمی‌دهد)."""
+    if not raw_text or not str(raw_text).strip():
+        return None
+    try:
+        obj = extract_json_object(raw_text)
+        if isinstance(obj, (dict, list)):
+            return obj
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        obj, _repaired = extract_json_object_resilient(raw_text)
+        if isinstance(obj, (dict, list)):
+            return obj
+    except Exception:  # noqa: BLE001
+        pass
+    for candidate in (_clean_latex_json(raw_text), str(raw_text).strip()):
+        try:
+            return json.loads(candidate)
+        except Exception:  # noqa: BLE001
+            continue
+    return None
+
+
+def _assign_missing_types(items: list[Any]) -> list[Any]:
+    """آیتم‌هایی که exam_type ندارند (مثلاً ``type: open_ended``) را به ترتیب
+    به مراحلِ قطعی نگاشت می‌کند، وگرنه همه دور ریخته می‌شدند و آزمون به قالبِ
+    اضطراری می‌افتاد."""
+    out: list[Any] = []
+    for index, raw in enumerate(items):
+        if not isinstance(raw, dict):
+            continue
+        item = dict(raw)
+        exam_type = _stringify(item.get("exam_type") or item.get("type")).lower()
+        if exam_type not in STAGE_ORDER:
+            stage = stage_of_order(index + 1)
+            if not stage:
+                continue
+            item["exam_type"] = STAGE_ORDER[stage - 1]
+        item.setdefault("order", index + 1)
+        out.append(item)
+    return out
+
+
+def _extract_questions(raw_text: str) -> list[Any]:
+    """لیستِ سؤال‌ها را از هر شکلِ رایجِ خروجیِ مدل بیرون می‌کشد.
+
+    شکل‌های پشتیبانی‌شده: آرایهٔ خالص، ``{"questions": [...]}``،
+    ``{"stages": [...]}``، دیکشنریِ ``order → سؤال`` و شیءِ تودرتو.
+    """
+    data = _safe_parse_json(raw_text)
+    if isinstance(data, list):
+        return _assign_missing_types(data)
+    if not isinstance(data, dict):
+        return []
+    for key in ("questions", "stages", "items", "data", "exam"):
+        value = data.get(key)
+        if isinstance(value, list):
+            return _assign_missing_types(value)
+        if isinstance(value, dict):
+            for inner_key in ("questions", "stages", "items"):
+                inner = value.get(inner_key)
+                if isinstance(inner, list):
+                    return _assign_missing_types(inner)
+    if data and all(isinstance(v, dict) for v in data.values()):
+        return _assign_missing_types(list(data.values()))
+    return []
+
+
 MATH_SUBJECT_IDS = frozenset({
     "math-10",       # ریاضی ۱
     "geometry-10",   # هندسه ۱
@@ -455,6 +555,9 @@ _MATH_KEYWORDS = (
     "مثلثات", "سینوس", "کسینوس", "تانژانت", "زاویه", "مثلث", "دایره",
     "تابع", "مشتق", "حد", "پیوستگی", "انتگرال", "ماتریس",
     "بردار", "مقاطع مخروطی", "ترکیبیات", "گراف",
+    # هندسهٔ صوری — بدونِ این‌ها «قضیهٔ تالس» یا «تشابه» به پرامپتِ علوم تجربی می‌افتاد
+    "تالس", "تشابه", "تجانس", "مماس", "قاطع", "وتر", "کمان", "محاطی", "مرکزی",
+    "هندسهٔ تحلیلی", "هندسه تحلیلی", "استدلال", "قضیه",
 )
 _MATH_SUBJECT_SLUGS = frozenset({"math", "calculus", "geometry", "discrete", "statistics"})
 
@@ -473,48 +576,113 @@ def is_math_subject(subject_id: str = "", subject_name: str = "") -> bool:
     return any(kw in sname for kw in _MATH_KEYWORDS)
 
 
-_MATH_BOOKLET_PROMPT = """
-تو یک طراح ارشد المپیاد و کنکور سراسری ریاضیات ایران هستی.
-تسک: برای مبحث «{concept}» از کتاب «{subject}» پایه «{grade}»، یک آزمون سنجش عمق درک شهودی و صوری شامل دقیقاً ۱۰ سوال تشریحی مفهومی طراحی کن.
-سوالات باید به شکلی باشند که دانش‌آموز بتواند با تایپ چند خط استدلال و شهود خود را توضیح دهد.
-اکیداً از پرسیدن تاریخچه علم یا سوالاتی مثل «انسان‌ها در گذشته به چه بن‌بست علمی خوردند» یا تمثیلِ «توضیح برای کودک ۱۰ ساله» خودداری کن. تمرکز باید روی ساختار روابط ریاضی، قیود قضایا و تجسم باشد.
+_MATH_BOOKLET_PROMPT = r"""
+شما «طراحِ ارشدِ کنکور و المپیادِ ریاضیات و هندسهٔ ایران» هستید.
+مأموریت: برای مبحث «{concept}» از کتاب «{subject}» پایهٔ «{grade}» یک «زنجیرهٔ ۵ مرحله‌ای تفکر ریاضی» با دقیقاً ۱۰ سؤال بسازید؛ خروجی فقط یک JSON معتبر با کلید «questions» و دقیقاً ۱۰ عضو است.
 
-اطلاعاتِ مبحث:
-- گزارهٔ کلیدی: {proposition}
-- بدفهمیِ رایج: {misconception}
-- خطای قبلیِ دانش‌آموز (در صورت وجود): {wrong_answer}
+── ممنوعیت‌های مطلق ──
+۱. هیچ سؤالی دربارهٔ تاریخِ علم، «انسانِ قدیم به چه بن‌بستِ علمی می‌خورد» یا «توضیح برای کودکِ ۱۰ ساله» نپرسید. تمرکز روی ساختارِ روابط، قیودِ قضایا و تجسمِ فضایی است.
+۲. پاسخ، نیمه‌پاسخ یا سرنخِ پاسخ را در متنِ سؤال لو ندهید.
+۳. از محاسباتِ طولانیِ جبری پرهیز کنید؛ هدف سنجشِ ساختارِ استدلال است، نه سرعتِ محاسبه.
 
-زنجیره ۵ مرحله‌ای تفکر ریاضی (۱۰ سوال تشریحی):
+── قواعدِ نگارشِ ریاضی ──
+۴. هر نماد، فرمول، بردار، توان یا زاویه باید داخل `$ ... $` باشد؛ نمونه: `$\frac{a}{b}$`، `$\angle ABC$`، `$\vec{n}$`، `$MA \cdot MB = MC \cdot MD$`.
+۵. در JSON، بک‌اسلشِ دستورهای لاتک را دوگانه بنویسید: `\\frac`، `\\angle`، `\\cdot`، `\\Delta`، `\\theta`، `\\vec`. علامت `$` را هرگز اسکیپ نکنید.
+۶. اعداد را فارسی بنویسید (۰۱۲۳۴۵۶۷۸۹)؛ فقط «order» و «correct_option_index» عددِ لاتین‌اند.
 
-۱. سوالات ۱ و ۲ (کالبدشکافی قیود و تمایز مفاهیم دوقلو):
-- تفکیک دو مفهوم مرتبط (مثلاً تفاوت زاویه مرکزی و محاطی، کمان و وتر، پیوستگی و مشتق‌پذیری).
-- دانش‌آموز باید توضیح دهد چرا فلان قید در صورت قضیه حیاتی است و اگر حذف شود چه نقضی به وجود می‌آید.
+── اطلاعاتِ مبحث ──
+گزارهٔ کلیدی: {proposition}
+بدفهمیِ رایج: {misconception}
+خطای قبلیِ دانش‌آموز (اگر وجود دارد): {wrong_answer}
 
-۲. سوالات ۳ و ۴ (استدلال ساختاری و چرایی مسیر حل):
-- طرح یک رابطه یا فرمول و درخواست از دانش‌آموز برای توضیح چرایی درستی آن بدون محاسبات طولانی جبری.
+── ساختارِ ۱۰ سؤال ──
+مرحلهٔ ۱ — کالبدشکافی قیود و تمایز مفاهیم (سؤال ۱ و ۲، exam_type: "philosophy")
+• سؤال ۱: چرا شرطِ کلیدیِ صورتِ قضیه/تعریف ضروری است و اگر حذف شود چه نقضی رخ می‌دهد؟ یک حالتِ نقضِ وصفی توصیف شود.
+• سؤال ۲: تفاوتِ دو مفهومِ دوقلوی همین مبحث چیست؟ (مثلاً زاویهٔ مرکزی و محاطی، وتر و کمان، تشابه و تجانس، پیوستگی و مشتق‌پذیری)
+⛔ هر سؤال فقط یک پرسش؛ در این مرحله هیچ عدد و هیچ فرمولی نیاورید.
 
-۳. سوالات ۵ و ۶ (رفتار پویا و تحلیل حالت‌های مرزی):
-- بررسی تغییرات پدیده وقتی یک نقطه، وتر، زاویه یا پارامتر به سمت مقادیر حدی (صفر، بی‌نهایت، انطباق، لبه دایره) میل می‌کند. دانش‌آموز باید رفتار سیستم را توصیف کند.
+مرحلهٔ ۲ — مسئلهٔ استانداردِ تحلیلی (سؤال ۳ و ۴، exam_type: "mask_mcq")
+• دو تستِ چهارگزینه‌ای در سطحِ کتاب/کنکور با فیلدهای "options" (دقیقاً ۴ رشته) و "correct_option_index" (۰ تا ۳ — از صفر شروع می‌شود). متنِ سؤال هرگز گزینه‌ها را تکرار نکند.
+• هر تست یک دادهٔ انحرافیِ معقول داشته باشد که در حل به کار نمی‌آید؛ به هیچ وجه نگویید کدام داده بی‌اثر است.
+• دو تست دو رابطه/قانونِ متفاوت را بسنجند، نه تکرارِ هم با عددِ دیگر.
 
-۴. سوالات ۷ و ۸ (شکار مغالطه و تحلیل استدلال غلط):
-- ارائه یک ادعای وسوسه‌انگیز اما نادرست در مورد مبحث، و درخواست از دانش‌آموز برای نقد آن استدلال یا آوردن یک مثال نقض مستدل.
+مرحلهٔ ۳ — رفتارِ پویا و شرایطِ مرزی (سؤال ۵ و ۶، exam_type: "perturbation")
+• یک نقطه، وتر، زاویه یا پارامتر به سمتِ مقدارِ حدی برود (صفر، بی‌نهایت، انطباق، تبدیلِ وتر به قطر، مماس شدنِ قاطع) و دانش‌آموز رفتارِ سیستم را مرحله‌به‌مرحله توصیف کند.
+• دو سؤال دو نقطهٔ متفاوت از پیکربندی را دستکاری کنند.
+⛔ در این مرحله هم بدونِ عدد و بدونِ فرمول بنویسید؛ شرط‌های حدی را صریح بگویید.
 
-۵. سوالات ۹ و ۱۰ (مدل‌سازی فضایی و کاربرد شهودی در دنیای واقعی):
-- چالش تجسم هندسی در یک موقعیت واقعی (مانند چرخش زاویه دید، پیدا کردن مرکز یک قوس بدون ابزار پرگار، بازتاب نور).
+مرحلهٔ ۴ — شکارِ مغالطه و مثالِ نقض (سؤال ۷ و ۸، exam_type: "debugging")
+• سؤال ۷ از امیر و سؤال ۸ از سارا؛ هر کدام یک استدلالِ ظاهراً بی‌عیب ولی دارای خطای منطقیِ پنهان مطرح می‌کند.
+• ادعا را به‌صورتِ نقلِ‌قولِ مستقیم، کامل و ملموس در متن بیاورید؛ مانند: امیر ادعا می‌کند: «اگر ... آن‌گاه ...» — خطای استدلالِ او دقیقاً کجاست؟
+• دو بدفهمیِ متفاوت هدف گرفته شود؛ الهام از این بدفهمیِ رایج: «{misconception}».
 
-فقط و فقط JSON معتبر برگردان (بدون Markdown یا متن اضافی):
-{{
-  "stages": [
-    {{
-      "order": 1,
-      "stage": 1,
-      "type": "open_ended",
-      "question_text": "متن شفاف و مفهومی سوال تشریحی...",
-      "target_concept": "مفهوم صوری مورد سنجش",
-      "rubric": "معیار ارزیابی پاسخ دانش‌آموز"
-    }}
+مرحلهٔ ۵ — مدل‌سازیِ فضایی و کاربردِ واقعی (سؤال ۹ و ۱۰، exam_type: "feynman_synthesis")
+• یک موقعیتِ واقعی/فضایی توصیف کنید (زاویهٔ دیدِ دوربین، بازتابِ نور، یافتنِ مرکزِ دایره بدونِ پرگار، کوتاه‌ترین مسیر، سایه، افقِ دید) و بخواهید با مدلِ هندسی/جبری توضیح دهد.
+• هر سؤال فیلدِ "forbidden_words" با ۴ تا ۶ واژهٔ فرمولیِ مخصوصِ همان سؤال داشته باشد؛ دو فهرست باید با هم متفاوت باشند.
+
+── قواعدِ قطعیِ خروجی ──
+۷. فقط JSON معتبر؛ هیچ متن، Markdown یا ``` پیش و پس از آن نباشد.
+۸. دقیقاً ۱۰ سؤال با order پیوستهٔ ۱ تا ۱۰ و نگاشتِ exam_type:
+   ۱،۲ → philosophy | ۳،۴ → mask_mcq | ۵،۶ → perturbation | ۷،۸ → debugging | ۹،۱۰ → feynman_synthesis
+۹. فقط سؤال‌های ۳ و ۴ فیلدِ options دارند؛ بقیه باید "options": null و "correct_option_index": null داشته باشند.
+۱۰. برای هر سؤال "expected_logic" را پر کنید (فقط برای ارزیاب، به دانش‌آموز نشان داده نمی‌شود).
+
+ساختارِ خروجی:
+{
+  "concept_blueprint": {
+    "core_mechanism": "منطقِ اصلیِ مبحث در دو خط",
+    "target_misconceptions": ["بدفهمی ۱", "بدفهمی ۲"]
+  },
+  "questions": [
+    {"order": 1, "exam_type": "philosophy", "stage_title": "کالبدشکافی قیود و فرضیات",
+     "text": "متنِ سؤالِ ۱...", "difficulty": "medium", "cognitive_type": "conceptual",
+     "options": null, "correct_option_index": null, "forbidden_words": [],
+     "expected_logic": "...", "mapped_propositions": []},
+    {"order": 2, "exam_type": "philosophy", "stage_title": "تمایز مفاهیم دوقلو",
+     "text": "متنِ سؤالِ ۲...", "difficulty": "medium", "cognitive_type": "conceptual",
+     "options": null, "correct_option_index": null, "forbidden_words": [],
+     "expected_logic": "...", "mapped_propositions": []},
+    {"order": 3, "exam_type": "mask_mcq", "stage_title": "مسئله استاندارد تحلیلی",
+     "text": "متنِ مسئلهٔ تستی...", "difficulty": "medium", "cognitive_type": "computational",
+     "options": ["گزینهٔ ۱", "گزینهٔ ۲", "گزینهٔ ۳", "گزینهٔ ۴"], "correct_option_index": 0,
+     "forbidden_words": [], "expected_logic": "...", "mapped_propositions": []},
+    {"order": 4, "exam_type": "mask_mcq", "stage_title": "مسئله استاندارد تحلیلی",
+     "text": "متنِ مسئلهٔ تستی...", "difficulty": "medium", "cognitive_type": "computational",
+     "options": ["گزینهٔ ۱", "گزینهٔ ۲", "گزینهٔ ۳", "گزینهٔ ۴"], "correct_option_index": 1,
+     "forbidden_words": [], "expected_logic": "...", "mapped_propositions": []},
+    {"order": 5, "exam_type": "perturbation", "stage_title": "رفتار پویا و شرایط مرزی",
+     "text": "متنِ سؤالِ پویا...", "difficulty": "hard", "cognitive_type": "conceptual",
+     "options": null, "correct_option_index": null, "forbidden_words": [],
+     "expected_logic": "...", "mapped_propositions": []},
+    {"order": 6, "exam_type": "perturbation", "stage_title": "تحلیل حالت‌های حدی",
+     "text": "متنِ سؤالِ حدی...", "difficulty": "hard", "cognitive_type": "conceptual",
+     "options": null, "correct_option_index": null, "forbidden_words": [],
+     "expected_logic": "...", "mapped_propositions": []},
+    {"order": 7, "exam_type": "debugging", "stage_title": "شکار مغالطه ریاضی",
+     "text": "امیر ادعا می‌کند: «...» — خطای استدلالِ او کجاست؟", "difficulty": "hard", "cognitive_type": "conceptual",
+     "options": null, "correct_option_index": null, "forbidden_words": [],
+     "expected_logic": "...", "mapped_propositions": []},
+    {"order": 8, "exam_type": "debugging", "stage_title": "ارائه مثال نقض",
+     "text": "سارا می‌گوید: «...» — با یک دلیل نشان دهید چرا این گزاره غلط است.", "difficulty": "hard", "cognitive_type": "conceptual",
+     "options": null, "correct_option_index": null, "forbidden_words": [],
+     "expected_logic": "...", "mapped_propositions": []},
+    {"order": 9, "exam_type": "feynman_synthesis", "stage_title": "مدل‌سازی فضایی و کاربرد واقعی",
+     "text": "متنِ سؤالِ کاربردِ واقعی...", "difficulty": "hard", "cognitive_type": "combined",
+     "options": null, "correct_option_index": null,
+     "forbidden_words": ["واژه ۱", "واژه ۲", "واژه ۳", "واژه ۴"],
+     "expected_logic": "...", "mapped_propositions": []},
+    {"order": 10, "exam_type": "feynman_synthesis", "stage_title": "تجسم شهودی",
+     "text": "متنِ سؤالِ تجسم...", "difficulty": "hard", "cognitive_type": "combined",
+     "options": null, "correct_option_index": null,
+     "forbidden_words": ["واژه ۵", "واژه ۶", "واژه ۷", "واژه ۸"],
+     "expected_logic": "...", "mapped_propositions": []}
   ]
-}}
+}
+
+<<<CONCEPT>>>{concept}<<<END>>>
+<<<PROPOSITION>>>{proposition}<<<END>>>
+<<<MISCONCEPTION>>>{misconception}<<<END>>>
+<<<WRONG_ANSWER>>>{wrong_answer}<<<END>>>
 """.strip()
 
 
@@ -988,46 +1156,103 @@ def normalize_stage_items(items: Any) -> list[dict[str, Any]]:
     return normalized
 
 
+#: متن‌های قطعیِ ریاضی برای قالبِ اضطراری — بدونِ تاریخِ علم و بدونِ تمثیلِ کودک.
+_MATH_FALLBACK_TEXTS: dict[int, str] = {
+    1: (
+        "در قضیه یا مفهوم «{concept}»، چه فرضیات، شروط یا قیودی الزامی هستند؟ "
+        "اگر یکی از این قیود حذف شود، چه نقض یا تناقضی به وجود می‌آید؟"
+    ),
+    2: (
+        "تفاوت بنیادین «{concept}» با مفاهیم دوقلو یا حالت‌های خاص آن را با دلیل منطقی شرح بده."
+    ),
+    3: "دربارهٔ «{concept}» کدام گزاره از نظر منطقی درست است؟",
+    4: (
+        "در «{concept}»، اگر یکی از پارامترها به مقدار مرزیِ خود برسد، "
+        "کدام پیش‌بینی دربارهٔ رفتارِ رابطه درست است؟"
+    ),
+    5: (
+        "در «{concept}»، اگر یکی از پارامترها (طول، زاویه یا متغیر) به سمت مقادیر حدی "
+        "(صفر، بی‌نهایت یا انطباق) میل کند، وضعیت شکل یا رابطه چه رفتاری نشان می‌دهد؟"
+    ),
+    6: (
+        "در «{concept}»، اگر نقطه یا پارامترِ مقابل به حالتِ انطباق یا مماس شدن برسد، "
+        "کدام رابطه تغییر می‌کند، از کدام گام شروع می‌شود و چرا؟"
+    ),
+    7: (
+        "رایج‌ترین مغالطه یا استدلالِ ظاهراً درست اما غلط در مبحث «{concept}» چیست؟ "
+        "یک مثال نقض یا توضیحِ دقیق برای ردِ آن بنویس."
+    ),
+    8: (
+        "یک استدلالِ رایج دربارهٔ «{concept}» را در نظر بگیر که در یک حالتِ خاص درست است "
+        "ولی تعمیمش غلط؛ دقیقاً کدام گامِ تعمیم اشتباه است و چرا؟"
+    ),
+    9: (
+        "یک موقعیتِ واقعی یا شهودی را مثال بزن که مدل‌سازیِ هندسی یا جبریِ «{concept}» "
+        "در آن به کار می‌رود و نحوهٔ استفاده از آن را توضیح بده."
+    ),
+    10: (
+        "برای یک موقعیتِ واقعیِ متفاوت توضیح بده مدلِ «{concept}» کجا ما را از محاسبهٔ "
+        "مستقیم بی‌نیاز می‌کند و چرا جواب می‌دهد."
+    ),
+}
+
+_MATH_FALLBACK_OPTIONS: dict[int, tuple[list[str], int]] = {
+    3: (
+        [
+            "شرط‌های صورتِ قضیه فقط برای سادگیِ بیان‌اند و حذفشان نتیجه را تغییر نمی‌دهد.",
+            "با حذفِ یک شرطِ لازم، نتیجه دیگر تضمین نمی‌شود و می‌توان مثالِ نقض ساخت.",
+            "اگر گزاره‌ای در چند مثال درست باشد، بدونِ اثبات هم قضیه است.",
+            "ترتیبِ شرط‌ها و نتیجه در قضیه اختیاری است و می‌توان جایشان را عوض کرد.",
+        ],
+        1,
+    ),
+    4: (
+        [
+            "با نزدیک شدن به مقدارِ مرزی، رابطه معمولاً به شکلِ ساده‌تری میل می‌کند و باید همان حالتِ حدی جداگانه بررسی شود.",
+            "در مقدارِ مرزی همیشه رابطه بی‌معنا می‌شود و هیچ نتیجه‌ای نمی‌توان گرفت.",
+            "رفتارِ سیستم در مقدارِ مرزی با رفتار در حالتِ معمول تفاوتی ندارد.",
+            "برای بررسیِ مقدارِ مرزی می‌توان بدونِ هیچ شرطی نتیجه را تعمیم داد.",
+        ],
+        0,
+    ),
+}
+
+
+def is_math_concept(concept) -> bool:
+    """دامنهٔ ریاضی/هندسه از روی درس، مبحث، فصل، نام و گزاره‌های مفهوم."""
+    hint = " ".join(
+        [
+            str(getattr(concept, "subject", "") or ""),
+            str(getattr(concept, "topic", "") or ""),
+            str(getattr(concept, "chapter", "") or ""),
+            str(getattr(concept, "name", "") or ""),
+            " ".join(str(p) for p in (getattr(concept, "core_propositions", None) or [])),
+        ]
+    )
+    return is_math_subject(getattr(concept, "subject", ""), hint)
+
+
+def _apply_math_fallback(concept, item: dict[str, Any]) -> dict[str, Any]:
+    """قالبِ اضطراری را برای مباحثِ ریاضی تخصصی می‌کند (متن + گزینه‌های MCQ)."""
+    if not is_math_concept(concept):
+        return item
+    order = int(item.get("order") or 0)
+    template = _MATH_FALLBACK_TEXTS.get(order)
+    if template:
+        item["text"] = fill(template, concept=concept.name)
+    mcq = _MATH_FALLBACK_OPTIONS.get(order)
+    if mcq:
+        item["options"], item["correct_option_index"] = list(mcq[0]), mcq[1]
+    return item
+
+
 def fallback_stages(concept) -> list[dict[str, Any]]:
     """ده سؤالِ اضطراریِ کامل — هرگز آزمونِ ناقص به دانش‌آموز نمی‌رسد."""
-    math_hint = " ".join([
-        str(getattr(concept, "subject", "") or ""),
-        str(getattr(concept, "topic", "") or ""),
-        str(getattr(concept, "chapter", "") or ""),
-        str(getattr(concept, "name", "") or ""),
-    ])
-    is_math = is_math_subject(getattr(concept, "subject", ""), math_hint)
     out: list[dict[str, Any]] = []
     for template in _FALLBACK_STAGES:
         item = dict(template)
-        order_num = int(item.get("order") or 0)
-        raw_text = item["text"]
-        if is_math:
-            if order_num == 1:
-                raw_text = (
-                    "در قضیه یا مفهوم «{concept}»، چه فرضیات، شروط یا قیودی الزامی هستند؟ "
-                    "اگر یکی از این قیود حذف شود، چه نقض یا تناقضی به وجود می‌آید؟"
-                )
-            elif order_num == 2:
-                raw_text = (
-                    "تفاوت بنیادین «{concept}» با مفاهیم دوقلو یا حالت‌های خاص آن را با دلیل منطقی شرح بده."
-                )
-            elif order_num in (5, 6):
-                raw_text = (
-                    "در «{concept}»، اگر یکی از پارامترها (طول، زاویه یا متغیر) به سمت مقادیر حدی "
-                    "(صفر، بی‌نهایت یا انطباق) میل کند، وضعیت شکل یا رابطه چه رفتاری نشان می‌دهد؟"
-                )
-            elif order_num in (7, 8):
-                raw_text = (
-                    "رایج‌ترین مغالطه یا استدلالِ ظاهراً درست اما غلط در مبحث «{concept}» چیست؟ "
-                    "یک مثال نقض یا توضیحِ دقیق برای ردِ آن بنویس."
-                )
-            elif order_num in (9, 10):
-                raw_text = (
-                    "یک موقعیتِ واقعی یا شهودی را مثال بزن که مدل‌سازیِ هندسی یا جبریِ «{concept}» "
-                    "در آن به کار می‌رود و نحوهٔ استفاده از آن را توضیح بده."
-                )
-        item["text"] = fill(raw_text, concept=concept.name)
+        item["text"] = fill(item["text"], concept=concept.name)
+        item = _apply_math_fallback(concept, item)
         item["stage_title"] = STAGE_TITLES[item["exam_type"]]
         item["stage"] = stage_of_order(int(item.get("order") or 0))
         item["stage_slot"] = (int(item.get("order") or 1) - 1) % QUESTIONS_PER_STAGE + 1
@@ -1046,6 +1271,7 @@ def fallback_item_for_order(concept, order: int) -> Optional[dict[str, Any]]:
         if int(template.get("order") or 0) == int(order):
             item = dict(template)
             item["text"] = fill(item["text"], concept=concept.name)
+            item = _apply_math_fallback(concept, item)
             item["stage_title"] = STAGE_TITLES[item["exam_type"]]
             item["stage"] = stage_of_order(order)
             item["stage_slot"] = (order - 1) % QUESTIONS_PER_STAGE + 1
@@ -1160,10 +1386,7 @@ async def generate_stage_chain(
                 timeout=120.0,
             )
             model_name, cost = resp.model_name, resp.total_cost_usd
-            data = extract_json_object(resp.text)
-            items = normalize_stage_items(
-                (data or {}).get("questions") if isinstance(data, dict) else None
-            )
+            items = normalize_stage_items(_extract_questions(resp.text))
             # سؤالی که ایرادِ کشنده دارد (مثلاً MCQ با سه گزینه) حذف می‌شود تا
             # جایش با قالبِ قطعیِ همان ترتیب پر شود؛ سؤالِ بی‌کیفیت تحویل نمی‌شود.
             kept: list[dict[str, Any]] = []
@@ -1208,7 +1431,17 @@ async def generate_stage_chain(
                 break
 
     if not best_items:
-        raise RuntimeError("خطا در ارتباط با هوش مصنوعی — لطفاً دوباره تلاش کنید.")
+        # مأموریت: تولید هرگز با استثنا تمام نشود. آزمونِ ناقص یا خطای ۵۰۰/۴۲۲
+        # تحویل نمی‌دهیم؛ زنجیرهٔ قطعیِ ۱۰ سؤالی همان مفهوم را برمی‌گردانیم.
+        print(
+            "[StageChain] no usable model output — serving the deterministic "
+            "10-question chain instead of raising"
+        )
+        return (
+            items_to_questions(concept, fallback_stages(concept), "template-fallback", 0.0),
+            "template-fallback",
+            0.0,
+        )
 
     # ── پر کردنِ اسلات‌های خالی با قالبِ قطعیِ همان ترتیب ──
     by_order = {int(i.get("order") or 0): i for i in best_items}
