@@ -84,7 +84,7 @@ def _ensure_columns() -> None:
 
 def init_db() -> None:
     """ایجاد جدول‌ها (در صورت نبود). مدل‌ها ابتدا ایمپورت می‌شوند تا رجیستر شوند."""
-    from models import concept, question, user, ai_log  # noqa: F401
+    from models import concept, question, user, ai_log, assignment  # noqa: F401
 
     Base.metadata.create_all(bind=engine)
     _ensure_columns()

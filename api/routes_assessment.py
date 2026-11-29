@@ -79,6 +79,9 @@ class StartTestRequest(BaseModel):
     concept_id: int = Field(description="شناسهٔ مفهوم آزمون")
     trigger_type: Literal["topic_selection", "wrong_answer"] = "topic_selection"
     wrong_answer: Optional[WrongAnswerIn] = None
+    # اگر آزمون از روی تکلیفِ معلم شروع شود، شناسهٔ تکلیف می‌آید؛ نتیجه
+    # به‌صورت خودکار به همان تکلیف وصل و completed می‌شود.
+    assignment_id: Optional[str] = Field(default=None, max_length=36)
 
 
 class ExamAnswerIn(BaseModel):
@@ -307,6 +310,21 @@ async def start_test(
     if concept is None:
         raise HTTPException(status_code=404, detail="مفهوم مورد نظر پیدا نشد.")
 
+    # ── تکلیفِ معلم (اختیاری) ──
+    assignment = None
+    if body.assignment_id:
+        from models.assignment import DiagnosticAssignment
+
+        assignment = (
+            db.query(DiagnosticAssignment)
+            .filter(DiagnosticAssignment.id == body.assignment_id)
+            .first()
+        )
+        if assignment is None:
+            raise HTTPException(status_code=404, detail="تکلیفِ انتخاب‌شده پیدا نشد.")
+        if assignment.student_id != user.id:
+            raise HTTPException(status_code=403, detail="این تکلیف برای شما ثبت نشده است.")
+
     # دفترِ مصرف پیش از تولید باز می‌شود تا فراخوانیِ تولید هم در مجموعِ
     # هزینهٔ همین آزمون حساب شود (پیش‌تر فقط تحلیل شمرده می‌شد).
     from ai.model_abstraction import reset_usage_ledger
@@ -340,8 +358,13 @@ async def start_test(
     db.flush()  # لازم برای q.id
 
     # شناسه‌های دفترچه را در hypotheses ذخیره می‌کنیم (برای بازیابی در رفرش/ثبت)
-    session.current_hypotheses = [{"type": "exam_booklet", "question_ids": [q.id for q in questions],
-                                   "ai_model_used": model_name, "generation_cost_usd": cost}]
+    hypotheses = [{"type": "exam_booklet", "question_ids": [q.id for q in questions],
+                   "ai_model_used": model_name, "generation_cost_usd": cost}]
+    if assignment is not None:
+        hypotheses.insert(0, {"type": "assignment", "assignment_id": assignment.id})
+        if assignment.session_id is None:
+            assignment.session_id = session.id
+    session.current_hypotheses = hypotheses
     db.commit()
     db.refresh(session)
 
@@ -534,8 +557,15 @@ def _persist_analysis(
         for rc in (result.get("root_cause_hypotheses") or [])
         if isinstance(rc, dict)
     ]
+    # نشانگرِ تکلیفِ معلم باید از این بازنویسی جان سالم ببرد؛ وگرنه بستنِ
+    # خودکارِ تکلیف پس از ثبتِ نتیجه، شناسهٔ تکلیف را پیدا نمی‌کند.
+    assignment_entries = [
+        dict(h)
+        for h in (session.current_hypotheses or [])
+        if isinstance(h, dict) and h.get("type") == "assignment"
+    ]
     session.evidence_log = evidence_log
-    session.current_hypotheses = [meta] + root_causes
+    session.current_hypotheses = [meta] + root_causes + assignment_entries
     session.status = status
 
 
@@ -588,6 +618,11 @@ async def submit_test(
         "awaiting_clarification" if needs_clarification else "completed",
         selected_indices=selected_indices,
     )
+    if not needs_clarification:
+        # تکلیفِ معلم بلافاصله بسته می‌شود؛ منتظرِ کلیکِ اضافه نمی‌مانیم.
+        from api.routes_assignments import complete_assignments_for_session
+
+        complete_assignments_for_session(db, session)
     db.commit()
     db.refresh(session)
 
@@ -678,6 +713,9 @@ async def submit_clarification(
     session.current_hypotheses = [meta] + hypotheses
 
     session.status = "completed"
+    from api.routes_assignments import complete_assignments_for_session
+
+    complete_assignments_for_session(db, session)
     db.commit()
     db.refresh(session)
     report = build_exam_report(db, session)
