@@ -10,13 +10,56 @@ from __future__ import annotations
 from datetime import datetime
 from uuid import uuid4
 
-from sqlalchemy import Column, DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy import JSON, Column, DateTime, Float, ForeignKey, Integer, String, Text
 
 from models.database import Base
 
 
 def _new_id() -> str:
     return str(uuid4())
+
+
+class TeacherDiagnostic(Base):
+    """قالبِ مشترکِ تشخیصیِ معلم — سؤال‌ها **یک‌بار** تولید و برای کلِ کلاس توزیع می‌شوند.
+
+    چرا وجود دارد: اگر برای هر دانش‌آموز جداگانه سؤال تولید شود، نه هزینهٔ مدل
+    قابل کنترل است و نه مقایسهٔ کلاسی معنا دارد. این‌جا یک ``stages_payload``
+    می‌ماند و همهٔ تکالیف فقط به آن ارجاع می‌دهند.
+    """
+
+    __tablename__ = "teacher_diagnostics"
+
+    id = Column(String(36), primary_key=True, default=_new_id)
+
+    teacher_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    title = Column(String(300), nullable=False, default="")
+    subject = Column(String(64), nullable=False, default="")
+    grade = Column(Integer, nullable=True)
+    topic_id = Column(String(64), nullable=False, default="", index=True)
+    topic_title = Column(String(300), nullable=False, default="")
+    concept_id = Column(Integer, ForeignKey("concepts.id"), nullable=True, index=True)
+
+    # snapshot کاملِ ۱۰ سؤالِ ۵ مرحله‌ای: متن، گزینه‌ها، کلید، کلمات ممنوعه و rubric.
+    stages_payload = Column(JSON, nullable=False, default=dict)
+    model_name = Column(String(120), nullable=True)
+    generation_cost_usd = Column(Float, nullable=False, default=0.0)
+
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
+
+    def to_public_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "teacher_id": self.teacher_id,
+            "title": self.title or "",
+            "subject": self.subject or "",
+            "grade": self.grade,
+            "topic_id": self.topic_id or "",
+            "topic_title": self.topic_title or "",
+            "concept_id": self.concept_id,
+            "model_name": self.model_name,
+            "question_count": len((self.stages_payload or {}).get("questions") or []),
+            "created_at": self.created_at.isoformat() if self.created_at else None,
+        }
 
 
 class DiagnosticAssignment(Base):
@@ -36,9 +79,18 @@ class DiagnosticAssignment(Base):
     # مفهومِ متناظر در بانک (اختیاری) — برای تولید مستقیم دفترچه از همین تکلیف.
     concept_id = Column(Integer, ForeignKey("concepts.id"), nullable=True, index=True)
 
-    # pending | completed
+    # قالبِ مشترکی که این تکلیف از آن ساخته شده (اگر از مسیرِ معلم آمده باشد).
+    teacher_diagnostic_id = Column(
+        String(36), ForeignKey("teacher_diagnostics.id"), nullable=True, index=True
+    )
+
+    # pending | in_progress | completed
     status = Column(String(20), nullable=False, default="pending", index=True)
     session_id = Column(Integer, ForeignKey("assessment_sessions.id"), nullable=True)
+    # فقط وقتی ``completed`` است پر می‌شود؛ در سیستم نمره/رتبه‌محور نیست،
+    # ولی برای مقایسهٔ کلاسیِ معلم، عددِ خامِ تحلیل (۰ تا ۱۰۰) و tier نگه داشته می‌شود.
+    score = Column(Float, nullable=True)
+    tier = Column(String(40), nullable=True)
 
     note = Column(Text, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
@@ -55,8 +107,11 @@ class DiagnosticAssignment(Base):
             "topic_id": self.topic_id or "",
             "topic_title": self.topic_title or "",
             "concept_id": self.concept_id,
+            "teacher_diagnostic_id": self.teacher_diagnostic_id,
             "status": self.status,
             "session_id": self.session_id,
+            "score": self.score,
+            "tier": self.tier,
             "note": self.note or "",
             "created_at": self.created_at.isoformat() if self.created_at else None,
             "completed_at": self.completed_at.isoformat() if self.completed_at else None,

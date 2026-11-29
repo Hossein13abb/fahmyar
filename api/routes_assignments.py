@@ -19,7 +19,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from api.routes_auth import get_current_user, require_roles
-from models.assignment import DiagnosticAssignment
+from models.assignment import DiagnosticAssignment, TeacherDiagnostic
 from models.concept import Concept
 from models.database import get_db
 from models.question import AssessmentSession
@@ -166,6 +166,40 @@ def _student_view(assignment: DiagnosticAssignment) -> dict:
     return data
 
 
+def _student_payload(stages_payload: dict | None) -> dict | None:
+    """قالبِ آمادهٔ سؤال را برای دانش‌آموز پاک‌سازی می‌کند.
+
+    ``stages_payload`` کامل فقط برای معلم/ارزیاب است؛ کلیدِ گزینه‌ها،
+    ``expected_logic`` و ``rubric`` هرگز به مرورگرِ دانش‌آموز نمی‌رود.
+    """
+    if not isinstance(stages_payload, dict):
+        return None
+    clean_questions = []
+    for q in stages_payload.get("questions") or []:
+        if not isinstance(q, dict):
+            continue
+        clean_questions.append(
+            {
+                "order": q.get("order"),
+                "exam_type": q.get("exam_type"),
+                "stage": q.get("stage"),
+                "stage_slot": q.get("stage_slot"),
+                "stage_title": q.get("stage_title"),
+                "text": q.get("text"),
+                "options": q.get("options"),
+                "forbidden_words": q.get("forbidden_words") or [],
+                "difficulty": q.get("difficulty"),
+                "cognitive_type": q.get("cognitive_type"),
+            }
+        )
+    return {
+        "kind": stages_payload.get("kind"),
+        "stage_count": stages_payload.get("stage_count"),
+        "question_count": len(clean_questions),
+        "questions": clean_questions,
+    }
+
+
 # ─────────────────────────── دانش‌آموز ───────────────────────────
 @router.get("/student/assigned-diagnostics")
 def list_student_assignments(
@@ -181,13 +215,30 @@ def list_student_assignments(
         .order_by(DiagnosticAssignment.created_at.desc(), DiagnosticAssignment.id.desc())
         .all()
     )
-    pending = [_student_view(a) for a in rows if a.status == "pending"]
-    completed = [_student_view(a) for a in rows if a.status == "completed"]
+    diag_ids = {a.teacher_diagnostic_id for a in rows if a.teacher_diagnostic_id}
+    diags = (
+        {
+            d.id: d
+            for d in db.query(TeacherDiagnostic).filter(TeacherDiagnostic.id.in_(diag_ids)).all()
+        }
+        if diag_ids
+        else {}
+    )
+
+    def view(a: DiagnosticAssignment) -> dict:
+        data = _student_view(a)
+        diag = diags.get(a.teacher_diagnostic_id) if a.teacher_diagnostic_id else None
+        data["diagnostic_title"] = diag.title if diag else None
+        data["stages_payload"] = _student_payload(diag.stages_payload) if diag else None
+        return data
+
+    pending = [view(a) for a in rows if a.status in ("pending", "in_progress")]
+    completed = [view(a) for a in rows if a.status == "completed"]
     return {
         "count": len(rows),
         "pending_count": len(pending),
         "completed_count": len(completed),
-        "assignments": [_student_view(a) for a in rows],
+        "assignments": [view(a) for a in rows],
         "pending": pending,
         "completed": completed,
     }
@@ -224,6 +275,339 @@ def link_assignment_session(
     assignment.status = "completed"
     if assignment.completed_at is None:
         assignment.completed_at = datetime.utcnow()
+    db.commit()
+    db.refresh(assignment)
+    return assignment.to_public_dict()
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# قالبِ مشترکِ تشخیصیِ معلم (TeacherDiagnostic) و توزیعِ کلاسی
+# ═══════════════════════════════════════════════════════════════════════════
+
+
+class GenerateAndAssignIn(BaseModel):
+    subject: str = Field(min_length=1, max_length=64)
+    grade: Optional[int] = Field(default=None, ge=1, le=12)
+    topic_id: str = Field(default="", max_length=64)
+    topic_title: str = Field(min_length=2, max_length=300)
+    title: str = Field(default="", max_length=300)
+    target_student_ids: list[int] = Field(min_length=1, max_length=200)
+    concept_id: Optional[int] = None
+    # برای سازگاری با کلاینت‌هایی که teacher_id می‌فرستند؛ همیشه از توکن
+    # معتبر استفاده می‌شود و اگر مغایر باشد رد می‌شود.
+    teacher_id: Optional[int] = None
+
+
+def _question_snapshot(question, order: int) -> dict:
+    """یک Question (ساخته‌شدهٔ موتورِ زنجیره) را به snapshotِ JSON تبدیل می‌کند.
+
+    کلیدِ صحیح و rubric کامل این‌جا می‌مانند تا دفترچه بدونِ فراخوانیِ دوبارهٔ
+    مدل قابلِ پخش باشد؛ در APIِ دانش‌آموز، ``correct_option_index`` حذف می‌شود.
+    """
+    rubric = dict(question.rubric or {})
+    return {
+        "order": order,
+        "exam_type": question.question_type,
+        "difficulty": question.difficulty,
+        "cognitive_type": question.cognitive_type,
+        "stage": rubric.get("stage"),
+        "stage_slot": rubric.get("stage_slot"),
+        "stage_title": rubric.get("stage_title"),
+        "text": question.text,
+        "options": rubric.get("options"),
+        "correct_option_index": rubric.get("correct_option_index"),
+        "forbidden_words": rubric.get("forbidden_words") or [],
+        "expected_logic": rubric.get("expected_logic"),
+        "mapped_propositions": list(question.mapped_propositions or []),
+        "mapped_misconceptions": list(question.mapped_misconceptions or []),
+        "rubric": rubric,
+    }
+
+
+def _resolve_concept(
+    db: Session,
+    *,
+    subject: str,
+    grade: Optional[int],
+    topic_id: str,
+    topic_title: str,
+    concept_id: Optional[int],
+) -> Concept:
+    """مفهومِ متناظر با تکلیف را پیدا (یا می‌سازد) تا موتور سؤال بتواند اجرا شود."""
+    if concept_id is not None:
+        concept = db.query(Concept).filter(Concept.id == concept_id).first()
+        if concept is None:
+            raise HTTPException(status_code=404, detail="مفهومِ انتخاب‌شده پیدا نشد.")
+        return concept
+
+    topic_key = (topic_id or "").strip() or topic_title.strip()
+    concept = (
+        db.query(Concept)
+        .filter(Concept.subject == subject, Concept.topic == topic_key)
+        .first()
+    )
+    if concept is not None:
+        return concept
+
+    concept = Concept(
+        subject=subject,
+        grade=grade or 10,
+        topic=topic_key[:100],
+        name=topic_title.strip()[:200],
+        chapter="",
+        core_propositions=[],
+        common_misconceptions=[],
+        target_behaviors=[],
+    )
+    db.add(concept)
+    db.flush()
+    return concept
+
+
+def _owned_diagnostic_or_404(db: Session, user: User, diag_id: str) -> TeacherDiagnostic:
+    diag = db.query(TeacherDiagnostic).filter(TeacherDiagnostic.id == diag_id).first()
+    if diag is None:
+        raise HTTPException(status_code=404, detail="آزمونِ تشخیصی پیدا نشد.")
+    if user.role == "teacher" and diag.teacher_id != user.id:
+        raise HTTPException(status_code=403, detail="این آزمون مالِ شما نیست.")
+    return diag
+
+
+@router.post("/teacher/diagnostics/generate-and-assign", status_code=status.HTTP_201_CREATED)
+async def generate_and_assign(
+    body: GenerateAndAssignIn,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles("teacher", "admin", "school_staff")),
+):
+    """تولیدِ **یک‌بارهٔ** زنجیرهٔ ۵ مرحله‌ای و توزیعِ آن به کلِ دانش‌آموزانِ هدف."""
+    if body.teacher_id is not None and body.teacher_id != user.id:
+        raise HTTPException(status_code=403, detail="شناسهٔ معلم با نشستِ فعلی هم‌خوان نیست.")
+
+    target_ids = list(dict.fromkeys(int(sid) for sid in body.target_student_ids))
+    students = db.query(User).filter(User.id.in_(target_ids), User.role == "student").all()
+    found = {s.id for s in students}
+    missing = [sid for sid in target_ids if sid not in found]
+    if missing:
+        raise HTTPException(
+            status_code=404, detail=f"دانش‌آموز پیدا نشد: {', '.join(map(str, missing))}"
+        )
+
+    concept = _resolve_concept(
+        db,
+        subject=body.subject.strip(),
+        grade=body.grade,
+        topic_id=body.topic_id,
+        topic_title=body.topic_title,
+        concept_id=body.concept_id,
+    )
+
+    # ── تولیدِ یک‌باره با همان خطِ لولهٔ آزمون جامع ──
+    from ai.question_generator import generate_test_booklet
+
+    try:
+        questions, model_name, cost = await generate_test_booklet(concept)
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=502, detail=f"تولیدِ سؤال ناموفق بود: {exc}") from exc
+    if not questions:
+        raise HTTPException(status_code=502, detail="هیچ سؤالی تولید نشد؛ دوباره تلاش کنید.")
+
+    snapshots = [_question_snapshot(q, i + 1) for i, q in enumerate(questions)]
+    stages_payload = {
+        "kind": "teacher_diagnostic_5stage",
+        "stage_count": 5,
+        "question_count": len(snapshots),
+        "blueprint": {
+            "subject": concept.subject,
+            "grade": concept.grade,
+            "topic": concept.topic,
+            "topic_title": concept.name,
+            "core_propositions": list(concept.core_propositions or []),
+            "misconceptions": list(concept.common_misconceptions or []),
+        },
+        "questions": snapshots,
+    }
+
+    diag = TeacherDiagnostic(
+        teacher_id=user.id,
+        title=(body.title or "").strip() or f"فهم‌سنجی {concept.name}",
+        subject=concept.subject,
+        grade=body.grade if body.grade is not None else concept.grade,
+        topic_id=body.topic_id or concept.topic,
+        topic_title=body.topic_title or concept.name,
+        concept_id=concept.id,
+        stages_payload=stages_payload,
+        model_name=model_name,
+        generation_cost_usd=float(cost or 0.0),
+    )
+    db.add(diag)
+    db.flush()
+
+    assignments = []
+    for student in students:
+        row = DiagnosticAssignment(
+            teacher_id=user.id,
+            teacher_diagnostic_id=diag.id,
+            student_id=student.id,
+            student_name=(student.full_name or "").strip() or student.username,
+            subject=concept.subject,
+            grade=body.grade if body.grade is not None else student.grade,
+            topic_id=diag.topic_id,
+            topic_title=diag.topic_title,
+            concept_id=concept.id,
+            status="pending",
+        )
+        db.add(row)
+        assignments.append(row)
+
+    db.commit()
+    db.refresh(diag)
+    return {
+        "diagnostic": diag.to_public_dict(),
+        "assignment_count": len(assignments),
+        "assignment_ids": [a.id for a in assignments],
+    }
+
+
+def _diag_stats(db: Session, diag_id: str) -> dict:
+    rows = (
+        db.query(DiagnosticAssignment)
+        .filter(DiagnosticAssignment.teacher_diagnostic_id == diag_id)
+        .all()
+    )
+    completed = [r for r in rows if r.status == "completed"]
+    scores = [r.score for r in completed if r.score is not None]
+    return {
+        "total_assigned": len(rows),
+        "pending_count": sum(1 for r in rows if r.status == "pending"),
+        "in_progress_count": sum(1 for r in rows if r.status == "in_progress"),
+        "completed_count": len(completed),
+        "average_score": round(sum(scores) / len(scores), 2) if scores else None,
+    }
+
+
+@router.get("/teacher/diagnostics")
+def list_diagnostics(
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles("teacher", "admin", "school_staff")),
+):
+    """قالب‌های تشخیصیِ ساخته‌شده با آمارِ تجمیعیِ هر کدام."""
+    query = db.query(TeacherDiagnostic)
+    if user.role == "teacher":
+        query = query.filter(TeacherDiagnostic.teacher_id == user.id)
+    diags = query.order_by(TeacherDiagnostic.created_at.desc(), TeacherDiagnostic.id.desc()).all()
+    return {
+        "count": len(diags),
+        "diagnostics": [{**d.to_public_dict(), "stats": _diag_stats(db, d.id)} for d in diags],
+    }
+
+
+@router.get("/teacher/diagnostics/{diag_id}/results")
+def diagnostic_results(
+    diag_id: str,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles("teacher", "admin", "school_staff")),
+):
+    """نتیجهٔ همهٔ دانش‌آموزانِ یک قالب — برای مقایسهٔ کلاسی."""
+    diag = _owned_diagnostic_or_404(db, user, diag_id)
+    rows = (
+        db.query(DiagnosticAssignment)
+        .filter(DiagnosticAssignment.teacher_diagnostic_id == diag.id)
+        .order_by(DiagnosticAssignment.created_at.asc())
+        .all()
+    )
+    results = [
+        {
+            "assignment_id": r.id,
+            "student_id": r.student_id,
+            "student_name": r.student_name,
+            "status": r.status,
+            "session_id": r.session_id,
+            "score": r.score,
+            "tier": r.tier,
+            "created_at": r.created_at.isoformat() if r.created_at else None,
+            "completed_at": r.completed_at.isoformat() if r.completed_at else None,
+        }
+        for r in rows
+    ]
+    tiers: dict[str, int] = {}
+    for r in results:
+        if r["tier"]:
+            tiers[r["tier"]] = tiers.get(r["tier"], 0) + 1
+    return {
+        "diagnostic": diag.to_public_dict(),
+        "summary": {**_diag_stats(db, diag.id), "tier_distribution": tiers},
+        "results": results,
+    }
+
+
+class CompleteAssignmentIn(BaseModel):
+    session_id: Optional[int] = Field(default=None, gt=0)
+    score: Optional[float] = Field(default=None, ge=0, le=100)
+    tier: Optional[str] = Field(default=None, max_length=40)
+
+
+@router.post("/student/assigned-diagnostics/{assignment_id}/complete")
+def complete_student_assignment(
+    assignment_id: str,
+    body: CompleteAssignmentIn,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """ثبتِ پایانِ تکلیف توسط دانش‌آموز: وضعیت، جلسه، نمره و tier.
+
+    اگر ``score``/``tier`` فرستاده نشود، از گزارشِ ذخیره‌شدهٔ همان جلسه
+    برداشته می‌شود (بدونِ فراخوانیِ تازهٔ مدل). تابع idempotent است.
+    """
+    if user.role != "student":
+        raise HTTPException(status_code=403, detail="این بخش مخصوص دانش‌آموزان است.")
+
+    assignment = _get_assignment_or_404(db, assignment_id)
+    if assignment.student_id != user.id:
+        raise HTTPException(status_code=403, detail="این تکلیف برای شما ثبت نشده است.")
+
+    session = None
+    if body.session_id is not None:
+        session = (
+            db.query(AssessmentSession)
+            .filter(AssessmentSession.id == body.session_id)
+            .first()
+        )
+        if session is None:
+            raise HTTPException(status_code=404, detail="جلسهٔ آزمون پیدا نشد.")
+        if session.student_id != user.id:
+            raise HTTPException(status_code=403, detail="این جلسه متعلق به شما نیست.")
+    elif assignment.session_id is not None:
+        session = (
+            db.query(AssessmentSession)
+            .filter(AssessmentSession.id == assignment.session_id)
+            .first()
+        )
+
+    score = body.score
+    tier = (body.tier or "").strip() or None
+    if session is not None and (score is None or tier is None):
+        try:
+            from reports.exam_report import build_exam_report
+
+            report = build_exam_report(db, session)
+            tier = tier or report.get("tier") or report.get("mastery_status")
+            if score is None:
+                raw = report.get("score")
+                if isinstance(raw, (int, float)):
+                    score = float(raw)
+        except Exception:  # noqa: BLE001 - گزارش نباید ثبتِ نتیجه را بشکند
+            pass
+
+    assignment.status = "completed"
+    if session is not None:
+        assignment.session_id = session.id
+    if score is not None:
+        assignment.score = float(score)
+    if tier:
+        assignment.tier = str(tier)[:40]
+    if assignment.completed_at is None:
+        assignment.completed_at = datetime.utcnow()
+
     db.commit()
     db.refresh(assignment)
     return assignment.to_public_dict()

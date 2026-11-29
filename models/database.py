@@ -68,6 +68,14 @@ def _ensure_columns() -> None:
             "cognitive_payload": "JSON",
             "cognitive_report": "JSON",
         },
+        # فاز ۴۳ — تکلیفِ مبتنی بر قالبِ مشترکِ معلم. جدولِ تازه را
+        # create_all می‌سازد، ولی ستون‌های افزوده به جدولِ موجود باید
+        # دستی ALTER شوند.
+        "diagnostic_assignments": {
+            "teacher_diagnostic_id": "VARCHAR(36)",
+            "score": "FLOAT",
+            "tier": "VARCHAR(40)",
+        },
     }
     inspector = inspect(engine)
     existing_tables = set(inspector.get_table_names())
