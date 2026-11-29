@@ -351,6 +351,24 @@ const cleanSuggestions = (list) => {
 const faSuggestion = (text) =>
   faText(text, 'پیش‌نیازها را مرور کنید و برای هر بدفهمیِ شناسایی‌شده یک مثال نقض ساده طراحی و بلند بلند توضیح دهید.')
 
+/**
+ * نگاشتِ کلیدِ داخلیِ exam_type → برچسبِ عمومی کارنامه.
+ * دقیقاً همان PUBLIC_STAGE_BY_TYPE بک‌اند (ai/brand_terms.py)؛ بدونِ این
+ * ثابت، ExamReport با ReferenceError صفحه را سفید می‌کرد و کارنامهٔ معلم
+ * هرگز رندر نمی‌شد.
+ */
+const EXAM_TYPE_TITLES = {
+  philosophy: 'سؤال مفهومی',
+  mask_mcq: 'سؤال چهارگزینه‌ای',
+  perturbation: 'پیش‌بینی رفتار پدیده',
+  debugging: 'بررسی استدلال علمی',
+  feynman_synthesis: 'توضیح ساده و شهودی',
+  conceptual: 'مفهومی',
+  computational: 'محاسباتی',
+  combined: 'ترکیبی',
+  recall: 'یادآوری',
+}
+
 const faExamType = (t) => {
   const raw = String(t ?? '').trim()
   return EXAM_TYPE_TITLES[raw] || (latinHeavy(raw) ? 'تحلیلی' : raw || '—')
