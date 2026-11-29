@@ -291,3 +291,32 @@ def test_complete_assignment_validates_owner_and_session(env):
         headers=h("s1"),
     )
     assert again.status_code == 200 and again.json()["status"] == "completed"
+
+
+def test_start_endpoint_builds_session_from_saved_payload(env):
+    """شروعِ آزمون باید از الگوی ذخیره‌شده باشد، نه تولیدِ دوباره با مدل."""
+    c, h = env["client"], env["headers"]
+    created = c.post(
+        "/api/teacher/diagnostics/generate-and-assign", json=_gen_body(env), headers=h("teacher")
+    ).json()
+    assignment_id = created["assignment_ids"][0]
+
+    r = c.post(f"/api/student/assigned-diagnostics/{assignment_id}/start", headers=h("s1"))
+    assert r.status_code == 200, r.text
+    data = r.json()
+    assert data["resumed"] is False
+    assert len(data["questions"]) == 10
+    assert data["assignment"]["status"] == "in_progress"
+    assert data["assignment"]["teacher_name"] == "معلم یک"
+    first_mcq = next(q for q in data["questions"] if q["question_type"] == "mask_mcq")
+    assert len(first_mcq["options"]) == 4
+    assert "correct_option_index" not in first_mcq
+
+    # بار دوم = ادامهٔ همان جلسه
+    again = c.post(f"/api/student/assigned-diagnostics/{assignment_id}/start", headers=h("s1"))
+    assert again.status_code == 200
+    assert again.json()["resumed"] is True
+    assert again.json()["session_id"] == data["session_id"]
+
+    # دانش‌آموزِ دیگر نمی‌تواند
+    assert c.post(f"/api/student/assigned-diagnostics/{assignment_id}/start", headers=h("s2")).status_code == 403

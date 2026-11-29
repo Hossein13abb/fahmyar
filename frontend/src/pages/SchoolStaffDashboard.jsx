@@ -20,10 +20,16 @@ import {
   Layers,
   ListChecks,
   GraduationCap,
+  PlusCircle,
+  X,
+  BarChart3,
+  CheckCircle2,
+  Clock3,
+  ExternalLink,
 } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
 import ExamBuilder from './ExamBuilder'
-import { toFarsiNumber, subjectLabel } from '../utils/faNumbers'
+import { toFarsiNumber, subjectLabel, subjectFa, SUBJECT_OPTIONS } from '../utils/faNumbers'
 import client, { friendlyError } from '../api/client'
 
 // ── دادهٔ واقعی — GET /api/teacher/student-results (SQLite + خروجی موتور ECD) ──
@@ -99,6 +105,25 @@ const fmtFaName = (full) => full.trim().split(/\s+/).slice(0, 2).map((w) => w[0]
 
 const faDate = (iso) => (iso ? new Date(iso).toLocaleDateString('fa-IR', { dateStyle: 'long' }) : '—')
 
+const TIER_META = {
+  stable: { label: 'تسلط کامل', chip: 'bg-emerald-50 text-emerald-800 ring-emerald-200', bar: 'bg-emerald-500' },
+  growing: { label: 'شهود پیشرو', chip: 'bg-amber-50 text-amber-800 ring-amber-200', bar: 'bg-amber-400' },
+  island: { label: 'تفکر جزیره‌ای', chip: 'bg-orange-50 text-orange-800 ring-orange-200', bar: 'bg-orange-400' },
+  isolated: { label: 'تفکر جزیره‌ای', chip: 'bg-orange-50 text-orange-800 ring-orange-200', bar: 'bg-orange-400' },
+  remedial: { label: 'نیاز به بازسازی', chip: 'bg-rose-50 text-rose-800 ring-rose-200', bar: 'bg-rose-500' },
+  insufficient: { label: 'شواهد ناکافی', chip: 'bg-slate-100 text-slate-600 ring-slate-200', bar: 'bg-slate-400' },
+  MASTERED: { label: 'تسلط کامل', chip: 'bg-emerald-50 text-emerald-800 ring-emerald-200', bar: 'bg-emerald-500' },
+  PARTIAL_FRAGMENTED: { label: 'تکه‌تکه اما امیدبخش', chip: 'bg-amber-50 text-amber-800 ring-amber-200', bar: 'bg-amber-400' },
+  ILLUSION_OF_COMPETENCE: { label: 'توهمِ دانایی', chip: 'bg-orange-50 text-orange-800 ring-orange-200', bar: 'bg-orange-400' },
+  JARGON_DEPENDENT: { label: 'وابسته به اصطلاح', chip: 'bg-orange-50 text-orange-800 ring-orange-200', bar: 'bg-orange-400' },
+  UNSTRUCTURED: { label: 'بی‌ساختار', chip: 'bg-rose-50 text-rose-800 ring-rose-200', bar: 'bg-rose-500' },
+}
+
+const tierOf = (tier) => TIER_META[tier] ?? { label: 'ثبت نشده', chip: 'bg-slate-100 text-slate-500 ring-slate-200', bar: 'bg-slate-300' }
+
+const fmtScore = (score) =>
+  typeof score === 'number' ? `${toFarsiNumber(Math.round(score))} از ۱۰۰` : '—'
+
 const TABS = [
   { key: 'overview', label: 'وضعیت ادراک مفهومی و نتایج اخیر', Icon: Activity },
   { key: 'students', label: 'کلاس‌ها و دانش‌آموزان', Icon: Users },
@@ -126,6 +151,26 @@ export default function SchoolStaffDashboard() {
   const [needsReviewOnly, setNeedsReviewOnly] = useState(false)
   const [query, setQuery] = useState('')
 
+  // ── فهم‌سنجی‌های کلاسیِ معلم ──
+  const [diags, setDiags] = useState(null)
+  const [diagLoading, setDiagLoading] = useState(false)
+  const [diagError, setDiagError] = useState('')
+  const [showCreate, setShowCreate] = useState(false)
+  const [creating, setCreating] = useState(false)
+  const [createError, setCreateError] = useState('')
+  const [form, setForm] = useState({
+    subject: 'geometry',
+    grade: 11,
+    topic_title: '',
+    title: '',
+    all: true,
+    student_ids: [],
+  })
+  const [resultsFor, setResultsFor] = useState(null)
+  const [results, setResults] = useState(null)
+  const [resultsLoading, setResultsLoading] = useState(false)
+  const [resultsError, setResultsError] = useState('')
+
   const loadResults = useCallback(async (showSpinner = false) => {
     if (showSpinner) setRefreshing(true)
     setError('')
@@ -144,6 +189,74 @@ export default function SchoolStaffDashboard() {
   useEffect(() => {
     loadResults()
   }, [loadResults])
+
+  const loadDiagnostics = useCallback(async () => {
+    setDiagLoading(true)
+    setDiagError('')
+    try {
+      const { data } = await client.get('/api/teacher/diagnostics')
+      setDiags(Array.isArray(data?.diagnostics) ? data.diagnostics : [])
+    } catch (err) {
+      setDiagError(friendlyError(err))
+    } finally {
+      setDiagLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (tab === 'assignments' && diags === null) loadDiagnostics()
+  }, [tab, diags, loadDiagnostics])
+
+  const openResults = async (diag) => {
+    setResultsFor(diag)
+    setResults(null)
+    setResultsError('')
+    setResultsLoading(true)
+    try {
+      const { data } = await client.get(`/api/teacher/diagnostics/${diag.id}/results`)
+      setResults(data)
+    } catch (err) {
+      setResultsError(friendlyError(err))
+    } finally {
+      setResultsLoading(false)
+    }
+  }
+
+  const submitCreate = async () => {
+    setCreateError('')
+    const topic = form.topic_title.trim()
+    if (topic.length < 2) {
+      setCreateError('مبحث را بنویس (حداقل دو حرف).')
+      return
+    }
+    const ids = form.all ? rows.map((r) => r.student?.id).filter(Boolean) : form.student_ids
+    if (!ids.length) {
+      setCreateError('حداقل یک دانش‌آموز را انتخاب کن.')
+      return
+    }
+    setCreating(true)
+    try {
+      await client.post(
+        '/api/teacher/diagnostics/generate-and-assign',
+        {
+          subject: form.subject,
+          grade: Number(form.grade),
+          topic_id: '',
+          topic_title: topic,
+          title: form.title.trim(),
+          target_student_ids: ids,
+        },
+        { timeout: 240000 },
+      )
+      setShowCreate(false)
+      setForm((f) => ({ ...f, topic_title: '', title: '', all: true, student_ids: [] }))
+      await loadDiagnostics()
+    } catch (err) {
+      setCreateError(friendlyError(err))
+    } finally {
+      setCreating(false)
+    }
+  }
 
   const reviewCount = rows.filter((r) => ['island', 'remedial'].includes(statusKey(r))).length
 
@@ -655,7 +768,7 @@ export default function SchoolStaffDashboard() {
         </section>
       )}
 
-      {/* ══════════ تب ۳: تکالیف و فهم‌سنجی‌های فعال ══════════ */}
+      {/* ══════════ تب ۳: فهم‌سنجی‌های کلاسی و تجویزشده ══════════ */}
       {tab === 'assignments' && (
         <div className="space-y-4">
           <section className="card flex flex-wrap items-center justify-between gap-3 p-5">
@@ -664,50 +777,333 @@ export default function SchoolStaffDashboard() {
                 <ListChecks className="h-5 w-5" />
               </span>
               <div>
-                <h2 className="text-[13px] font-black text-slate-800">تکالیف و فهم‌سنجی‌های فعال</h2>
+                <h2 className="text-[13px] font-black text-slate-800">فهم‌سنجی‌های کلاسی و تجویزشده</h2>
                 <p className="text-[10px] font-medium text-slate-400">
-                  در فاز بعدی، ساخت تکلیف و پیگیریِ کلاس از همین‌جا انجام می‌شود.
+                  یک الگوی ۵ مرحله‌ای بساز و همان را برای چند دانش‌آموز هم‌زمان ارسال کن.
                 </p>
               </div>
             </div>
-            <span className="chip bg-slate-100 text-slate-500 ring-1 ring-slate-200">به‌زودی</span>
+            <button
+              type="button"
+              onClick={() => {
+                setCreateError('')
+                setShowCreate(true)
+              }}
+              className="inline-flex items-center gap-1.5 rounded-2xl bg-emerald-700 px-4 py-2.5 text-[11px] font-black text-white shadow-card transition hover:bg-emerald-800"
+            >
+              <PlusCircle className="h-4 w-4" /> تجویز فهم‌سنجی مفهومی جدید
+            </button>
           </section>
 
-          <div className="grid gap-3 md:grid-cols-3">
-            {[
-              {
-                Icon: BookOpenCheck,
-                title: 'تکلیف مفهومی کلاس',
-                text: 'انتخاب مبحث، تولید دفترچه و ارسال پیوند به دانش‌آموزان.',
-              },
-              {
-                Icon: Activity,
-                title: 'پیگیری زندهٔ کلاس',
-                text: 'دیدن آزمون‌های نیمه‌تمام و یادآوری به دانش‌آموزان.',
-              },
-              {
-                Icon: Layers,
-                title: 'گروه‌بندی هوشمند',
-                text: 'دسته‌بندی دانش‌آموزان بر اساس بدفهمی مشترک برای بازآموزی.',
-              },
-            ].map(({ Icon, title, text }) => (
-              <div key={title} className="rounded-3xl border border-dashed border-slate-200 bg-white/60 p-5">
-                <span className="inline-flex rounded-2xl bg-slate-50 p-2 text-slate-400 ring-1 ring-slate-100">
-                  <Icon className="h-[18px] w-[18px]" />
-                </span>
-                <p className="mt-3 text-[12px] font-black text-slate-700">{title}</p>
-                <p className="mt-1 text-[10px] font-medium leading-6 text-slate-400">{text}</p>
-              </div>
-            ))}
-          </div>
+          {diagError && (
+            <p className="rounded-2xl bg-amber-50 px-4 py-3 text-[11px] font-bold text-amber-900 ring-1 ring-amber-200" role="alert">
+              {diagError}
+            </p>
+          )}
 
-          <button
-            type="button"
-            onClick={() => setTab('builder')}
-            className="flex w-full items-center justify-center gap-2 rounded-3xl border border-emerald-200 bg-emerald-50/60 py-4 text-[12px] font-black text-emerald-800 transition hover:bg-emerald-100"
-          >
-            <ClipboardEdit className="h-4 w-4" /> همین حالا یک آزمون بساز
-          </button>
+          {diagLoading || diags === null ? (
+            <div className="flex items-center justify-center gap-2 py-10 text-[12px] font-bold text-slate-500">
+              <Loader2 className="h-5 w-5 animate-spin text-emerald-600" /> در حال دریافت فهم‌سنجی‌های کلاسی…
+            </div>
+          ) : diags.length === 0 ? (
+            <div className="rounded-3xl border border-dashed border-slate-200 bg-white/60 px-5 py-12 text-center">
+              <BarChart3 className="mx-auto h-8 w-8 text-slate-300" />
+              <p className="mt-3 text-[12px] font-black text-slate-600">هنوز فهم‌سنجیِ کلاسی نساخته‌ای.</p>
+              <p className="mt-1 text-[10.5px] font-medium text-slate-400">
+                با دکمهٔ بالا یک مبحث را انتخاب کن؛ سؤال‌ها یک‌بار ساخته و برای همهٔ دانش‌آموزان ارسال می‌شوند.
+              </p>
+            </div>
+          ) : (
+            <div className="grid gap-3 md:grid-cols-2">
+              {diags.map((d) => {
+                const st = d.stats ?? {}
+                return (
+                  <article key={d.id} className="rounded-3xl border border-slate-200/70 bg-white p-5 shadow-soft transition hover:shadow-lift">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="text-[11px] font-black text-emerald-700">
+                          {subjectFa(d.subject)} <span className="text-slate-300">·</span> پایهٔ {toFarsiNumber(d.grade ?? '—')}
+                        </p>
+                        <h3 className="mt-1 truncate text-[13px] font-black text-slate-800" title={d.title}>{d.title}</h3>
+                        <p className="mt-0.5 truncate text-[10.5px] font-medium text-slate-400" title={d.topic_title}>{d.topic_title}</p>
+                      </div>
+                      <span className="chip bg-slate-100 text-slate-500 ring-1 ring-slate-200">{faDate(d.created_at)}</span>
+                    </div>
+
+                    <div className="mt-3 grid grid-cols-4 gap-2 text-center">
+                      {[
+                        { label: 'کل', value: toFarsiNumber(st.total_assigned ?? 0), tone: 'text-slate-700' },
+                        { label: 'در انتظار', value: toFarsiNumber(st.pending_count ?? 0), tone: 'text-amber-700' },
+                        { label: 'انجام‌شده', value: toFarsiNumber(st.completed_count ?? 0), tone: 'text-emerald-700' },
+                        {
+                          label: 'میانگین',
+                          value: typeof st.average_score === 'number' ? toFarsiNumber(Math.round(st.average_score)) : '—',
+                          tone: 'text-brand-800',
+                        },
+                      ].map(({ label, value, tone }) => (
+                        <div key={label} className="rounded-2xl bg-slate-50/80 px-1 py-2">
+                          <p className={`text-[13px] font-black ${tone}`}>{value}</p>
+                          <p className="mt-0.5 text-[9px] font-bold text-slate-400">{label}</p>
+                        </div>
+                      ))}
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => openResults(d)}
+                      className="mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded-2xl border border-emerald-200 bg-emerald-50/70 px-3 py-2.5 text-[11px] font-black text-emerald-800 transition hover:bg-emerald-100"
+                    >
+                      <BarChart3 className="h-4 w-4" /> مشاهده نتایج و تحلیل بدفهمی کلاسی
+                    </button>
+                  </article>
+                )
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ══════════ مودالِ ساختِ فهم‌سنجی ══════════ */}
+      {showCreate && (
+        <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-slate-900/40 p-4 backdrop-blur-sm" role="dialog" aria-modal="true">
+          <div className="my-6 w-full max-w-lg rounded-3xl bg-white p-6 shadow-lift">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 className="text-[14px] font-black text-slate-800">تجویز فهم‌سنجی مفهومی جدید</h2>
+                <p className="mt-1 text-[10.5px] font-medium leading-6 text-slate-400">
+                  سؤال‌ها یک‌بار با هوش مصنوعی ساخته می‌شوند و برای همهٔ دانش‌آموزانِ انتخاب‌شده ارسال می‌شوند.
+                </p>
+              </div>
+              <button type="button" onClick={() => setShowCreate(false)} aria-label="بستن" className="rounded-xl p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="mt-4 grid gap-3 sm:grid-cols-2">
+              <label className="block">
+                <span className="label">درس</span>
+                <select
+                  value={form.subject}
+                  onChange={(e) => setForm((f) => ({ ...f, subject: e.target.value }))}
+                  className="input"
+                >
+                  {SUBJECT_OPTIONS.map((o) => (
+                    <option key={o.value} value={o.value}>{o.label}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="block">
+                <span className="label">پایه</span>
+                <select
+                  value={form.grade}
+                  onChange={(e) => setForm((f) => ({ ...f, grade: Number(e.target.value) }))}
+                  className="input"
+                >
+                  {[10, 11, 12].map((g) => (
+                    <option key={g} value={g}>پایهٔ {toFarsiNumber(g)}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="block sm:col-span-2">
+                <span className="label">مبحث درسی</span>
+                <input
+                  value={form.topic_title}
+                  onChange={(e) => setForm((f) => ({ ...f, topic_title: e.target.value }))}
+                  placeholder="مثلاً قضیهٔ تالس و زاویهٔ محاطی"
+                  className="input"
+                />
+              </label>
+              <label className="block sm:col-span-2">
+                <span className="label">عنوان فهم‌سنجی</span>
+                <input
+                  value={form.title}
+                  onChange={(e) => setForm((f) => ({ ...f, title: e.target.value }))}
+                  placeholder="مثلاً فهم‌سنجی کلاس یازدهم — دایره"
+                  className="input"
+                />
+              </label>
+            </div>
+
+            <div className="mt-4 rounded-2xl border border-slate-200 p-3">
+              <label className="flex items-center gap-2 text-[11px] font-black text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={form.all}
+                  onChange={(e) => setForm((f) => ({ ...f, all: e.target.checked }))}
+                  className="h-4 w-4 rounded border-slate-300 text-emerald-700"
+                />
+                انتخاب همهٔ دانش‌آموزان ({toFarsiNumber(rows.length)} نفر)
+              </label>
+              {!form.all && (
+                <div className="mt-2 max-h-40 space-y-1 overflow-y-auto pr-1">
+                  {rows.map((r) => {
+                    const sid = r.student?.id
+                    const name = r.student?.full_name?.trim() || r.student?.username || '—'
+                    const checked = form.student_ids.includes(sid)
+                    return (
+                      <label key={sid} className="flex items-center gap-2 rounded-xl px-2 py-1.5 text-[11px] font-bold text-slate-600 hover:bg-slate-50">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() =>
+                            setForm((f) => ({
+                              ...f,
+                              student_ids: checked
+                                ? f.student_ids.filter((x) => x !== sid)
+                                : [...f.student_ids, sid],
+                            }))
+                          }
+                          className="h-4 w-4 rounded border-slate-300 text-emerald-700"
+                        />
+                        {name}
+                        <span className="text-[9px] font-medium text-slate-400">
+                          {r.grade ? `پایهٔ ${toFarsiNumber(r.grade)}` : ''}
+                        </span>
+                      </label>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
+
+            {createError && (
+              <p className="mt-3 rounded-xl bg-rose-50 px-3 py-2 text-[11px] font-bold text-rose-800 ring-1 ring-rose-200" role="alert">
+                {createError}
+              </p>
+            )}
+
+            <button
+              type="button"
+              onClick={submitCreate}
+              disabled={creating}
+              className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-emerald-700 py-3 text-[12px] font-black text-white shadow-card transition hover:bg-emerald-800 disabled:opacity-70"
+            >
+              {creating ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
+              {creating ? 'در حال نگارش الگوی مفهومی ۵ مرحله‌ای توسط هوش مصنوعی…' : 'تولید هوشمند و ارسال سراسری'}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* ══════════ مودالِ نتایج و تحلیل بدفهمی کلاسی ══════════ */}
+      {resultsFor && (
+        <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-slate-900/40 p-4 backdrop-blur-sm" role="dialog" aria-modal="true">
+          <div className="my-6 w-full max-w-3xl rounded-3xl bg-white p-6 shadow-lift">
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-[11px] font-black text-emerald-700">
+                  {subjectFa(resultsFor.subject)} <span className="text-slate-300">·</span> پایهٔ {toFarsiNumber(resultsFor.grade ?? '—')}
+                </p>
+                <h2 className="mt-1 truncate text-[14px] font-black text-slate-800">{resultsFor.title}</h2>
+                <p className="mt-0.5 truncate text-[10.5px] font-medium text-slate-400">{resultsFor.topic_title}</p>
+              </div>
+              <button type="button" onClick={() => setResultsFor(null)} aria-label="بستن" className="rounded-xl p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {resultsLoading ? (
+              <div className="flex items-center justify-center gap-2 py-12 text-[12px] font-bold text-slate-500">
+                <Loader2 className="h-5 w-5 animate-spin text-emerald-600" /> در حال دریافت نتایج…
+              </div>
+            ) : resultsError ? (
+              <p className="mt-4 rounded-xl bg-amber-50 px-3 py-2 text-[11px] font-bold text-amber-900 ring-1 ring-amber-200" role="alert">
+                {resultsError}
+              </p>
+            ) : results ? (
+              <>
+                <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
+                  {[
+                    { label: 'کل تخصیص', value: toFarsiNumber(results.summary?.total_assigned ?? 0) },
+                    { label: 'در انتظار', value: toFarsiNumber(results.summary?.pending_count ?? 0) },
+                    { label: 'انجام‌شده', value: toFarsiNumber(results.summary?.completed_count ?? 0) },
+                    {
+                      label: 'میانگین نمره',
+                      value: typeof results.summary?.average_score === 'number'
+                        ? toFarsiNumber(Math.round(results.summary.average_score))
+                        : '—',
+                    },
+                  ].map(({ label, value }) => (
+                    <div key={label} className="rounded-2xl bg-slate-50 px-2 py-2.5 text-center">
+                      <p className="text-[14px] font-black text-slate-800">{value}</p>
+                      <p className="mt-0.5 text-[9px] font-bold text-slate-400">{label}</p>
+                    </div>
+                  ))}
+                </div>
+
+                {Object.keys(results.summary?.tier_distribution ?? {}).length > 0 && (
+                  <div className="mt-3 rounded-2xl border border-slate-200/70 p-3">
+                    <p className="text-[10.5px] font-black text-slate-600">توزیع سطحِ فهمِ کلاس</p>
+                    <div className="mt-2 space-y-1.5">
+                      {Object.entries(results.summary.tier_distribution).map(([tier, count]) => {
+                        const meta = tierOf(tier)
+                        const total = Math.max(results.summary.completed_count || 1, 1)
+                        return (
+                          <div key={tier} className="flex items-center gap-2">
+                            <span className="w-32 shrink-0 text-[10px] font-black text-slate-500">{meta.label}</span>
+                            <div className="h-2 flex-1 overflow-hidden rounded-full bg-slate-100">
+                              <div className={`h-full rounded-full ${meta.bar}`} style={{ width: `${Math.round((count / total) * 100)}%` }} />
+                            </div>
+                            <span className="w-6 text-left text-[10px] font-black text-slate-400">{toFarsiNumber(count)}</span>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                <div className="mt-3 overflow-x-auto rounded-2xl border border-slate-200/70">
+                  <table className="w-full min-w-[560px] text-right">
+                    <thead>
+                      <tr className="bg-slate-50/80 text-[10px] font-black text-slate-400">
+                        <th className="px-4 py-2.5">دانش‌آموز</th>
+                        <th className="px-4 py-2.5">وضعیت</th>
+                        <th className="px-4 py-2.5">نمره</th>
+                        <th className="px-4 py-2.5">سطح</th>
+                        <th className="px-4 py-2.5">زمان تکمیل</th>
+                        <th className="px-4 py-2.5 text-left">کارنامه</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {(results.results ?? []).map((r) => {
+                        const tier = tierOf(r.tier)
+                        const done = r.status === 'completed'
+                        return (
+                          <tr key={r.assignment_id} className="text-[11px]">
+                            <td className="px-4 py-3 font-black text-slate-700">{r.student_name}</td>
+                            <td className="px-4 py-3">
+                              <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[9px] font-black ring-1 ${done ? 'bg-emerald-50 text-emerald-800 ring-emerald-200' : 'bg-amber-50 text-amber-800 ring-amber-200'}`}>
+                                {done ? <CheckCircle2 className="h-3 w-3" /> : <Clock3 className="h-3 w-3" />}
+                                {done ? 'انجام‌شده' : r.status === 'in_progress' ? 'در حال انجام' : 'در انتظار'}
+                              </span>
+                            </td>
+                            <td className="px-4 py-3 font-bold text-slate-600">{fmtScore(r.score)}</td>
+                            <td className="px-4 py-3">
+                              <span className={`inline-flex rounded-full px-2 py-0.5 text-[9px] font-black ring-1 ${tier.chip}`}>{tier.label}</span>
+                            </td>
+                            <td className="px-4 py-3 text-[10px] font-medium text-slate-500">{r.completed_at ? faDate(r.completed_at) : '—'}</td>
+                            <td className="px-4 py-3 text-left">
+                              {done && r.session_id ? (
+                                <button
+                                  type="button"
+                                  onClick={() => navigate(`/staff/report/${r.student_id}/${r.session_id}`)}
+                                  className="inline-flex items-center gap-1 rounded-xl border border-emerald-200 bg-emerald-50/70 px-2.5 py-1.5 text-[10px] font-black text-emerald-800 transition hover:bg-emerald-100"
+                                >
+                                  <ExternalLink className="h-3.5 w-3.5" /> مشاهده کارنامه تحلیلی
+                                </button>
+                              ) : (
+                                <span className="text-[9px] font-bold text-slate-300">در انتظار آزمون</span>
+                              )}
+                            </td>
+                          </tr>
+                        )
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            ) : null}
+          </div>
         </div>
       )}
 

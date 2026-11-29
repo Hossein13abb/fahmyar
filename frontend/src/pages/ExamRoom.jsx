@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useNavigate, useParams } from 'react-router-dom'
+import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import {
   Loader2,
   AlertTriangle,
@@ -160,6 +160,7 @@ const selectionsKey = (sid) => `fahmyar_selections_${sid}`
 
 export default function ExamRoom() {
   const { sessionId } = useParams()
+  const location = useLocation()
   const navigate = useNavigate()
 
   const [questions, setQuestions] = useState(null)
@@ -287,17 +288,49 @@ export default function ExamRoom() {
     setClarifyError('')
     setSubmitting(true)
     try {
-      await client.post(
+      const { data: clarified } = await client.post(
         `/api/assess/${sessionId}/clarify`,
         { clarification_response: text },
         { timeout: 180000 },
       )
+      await finalizeAssignment(clarified)
       localStorage.removeItem(answersKey(sessionId))
       localStorage.removeItem(selectionsKey(sessionId))
       navigate(`/report/${sessionId}`, { replace: true })
     } catch (err) {
       setClarifyError(friendlyError(err))
       setSubmitting(false)
+    }
+  }
+
+  // بستنِ تکلیفِ دبیر: شناسه از state می‌آید و اگر با رفرش پاک شده باشد،
+  // از فهرستِ تکالیف با session_id پیدا می‌شود.
+  const finalizeAssignment = async (reportData) => {
+    let assignmentId = location.state?.assignmentId
+    if (!assignmentId) {
+      try {
+        const { data } = await client.get('/api/student/assigned-diagnostics')
+        const hit = [...(data?.pending ?? []), ...(data?.completed ?? [])].find(
+          (a) => String(a.session_id) === String(sessionId),
+        )
+        assignmentId = hit?.id
+      } catch {
+        assignmentId = undefined
+      }
+    }
+    if (!assignmentId) return
+    try {
+      await client.post(
+        `/api/student/assigned-diagnostics/${assignmentId}/complete`,
+        {
+          session_id: Number(sessionId),
+          tier: reportData?.tier ?? reportData?.mastery_status ?? null,
+        },
+        { timeout: 30000 },
+      )
+    } catch {
+      // تکلیف در بک‌اند با ثبتِ آزمون خودکار بسته می‌شود؛ خطای این فراخوانی
+      // نباید مسیرِ کارنامه را بشکند.
     }
   }
 
@@ -330,6 +363,7 @@ export default function ExamRoom() {
       )
       localStorage.removeItem(answersKey(sessionId))
       localStorage.removeItem(selectionsKey(sessionId))
+      await finalizeAssignment(data)
       const interrogation = data?.interrogation ?? data?.clarification
       if (data?.needs_interrogation || data?.needs_clarification) {
         if (interrogation?.mirror_prompt) {

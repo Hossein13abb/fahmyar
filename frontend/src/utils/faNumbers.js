@@ -51,3 +51,16 @@ export const subjectFa = (s) => {
  */
 export const subjectLabel = (row) =>
   subjectFa(row?.subject_label ?? row?.subject ?? '')
+
+
+/** گزینه‌های رسمیِ درس برای انتخاب‌گرها (اسلاگِ بک‌اند + برچسب فارسی). */
+export const SUBJECT_OPTIONS = [
+  { value: 'math', label: 'ریاضی' },
+  { value: 'calculus', label: 'حسابان' },
+  { value: 'geometry', label: 'هندسه' },
+  { value: 'discrete', label: 'ریاضیات گسسته' },
+  { value: 'statistics', label: 'آمار و احتمال' },
+  { value: 'physics', label: 'فیزیک' },
+  { value: 'chemistry', label: 'شیمی' },
+  { value: 'biology', label: 'زیست‌شناسی' },
+]

@@ -25,6 +25,10 @@ import {
   History,
   BrainCircuit,
   Fingerprint,
+  ClipboardList,
+  BadgeCheck,
+  Send,
+  AlertTriangle,
 } from 'lucide-react'
 import client, { friendlyError } from '../api/client'
 import { useAuth } from '../context/AuthContext'
@@ -62,6 +66,31 @@ const HISTORY_CHIP = {
   insufficient: 'bg-slate-100 text-slate-600 ring-slate-200',
 }
 
+const TIER_FA = {
+  stable: 'تسلط کامل',
+  growing: 'شهود پیشرو',
+  isolated: 'تفکر جزیره‌ای',
+  island: 'تفکر جزیره‌ای',
+  remedial: 'نیاز به بازسازی',
+  insufficient: 'شواهد ناکافی',
+  MASTERED: 'تسلط کامل',
+  ILLUSION_OF_COMPETENCE: 'توهمِ دانایی',
+  JARGON_DEPENDENT: 'وابسته به اصطلاح',
+  PARTIAL_FRAGMENTED: 'تکه‌تکه اما امیدبخش',
+  UNSTRUCTURED: 'بی‌ساختار',
+}
+
+const TIER_CHIP = {
+  stable: 'bg-emerald-50 text-emerald-800 ring-emerald-200',
+  growing: 'bg-amber-50 text-amber-800 ring-amber-200',
+  isolated: 'bg-orange-50 text-orange-800 ring-orange-200',
+  island: 'bg-orange-50 text-orange-800 ring-orange-200',
+  remedial: 'bg-rose-50 text-rose-800 ring-rose-200',
+}
+
+const faDateShort = (iso) =>
+  iso ? new Date(iso).toLocaleDateString('fa-IR', { dateStyle: 'medium' }) : '—'
+
 const HOW_STEPS = [
   { Icon: SearchCheck, title: '۱. زنجیرهٔ ۵ مرحله‌ای', text: 'از مفهوم تا کاربرد: پرسشِ مفهومی، محاسبه، پیش‌بینی، نقدِ استدلال و توضیحِ ساده.' },
   { Icon: Waypoints, title: '۲. بدون بازخورد لحظه‌ای', text: 'حین آزمون چیزی فاش نمی‌شود؛ پاسخ‌ها جمع می‌شوند تا تحلیل یکپارچه انجام شود.' },
@@ -90,6 +119,9 @@ export default function StudentDashboard() {
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState('')
   const [history, setHistory] = useState(null) // null = در حال بارگذاری | [] = خالی
+  const [assigned, setAssigned] = useState({ pending: [], completed: [] })
+  const [assignedError, setAssignedError] = useState('')
+  const [startingAssignment, setStartingAssignment] = useState('')
   const [historyError, setHistoryError] = useState('')
   const [started, setStarted] = useState(false) // false = صفحهٔ خوش‌آمد، true = جریان فهم‌سنجی
   // بارگذاری مفاهیم مسیر A
@@ -130,6 +162,52 @@ export default function StudentDashboard() {
       alive = false
     }
   }, [])
+
+  // ── فهم‌سنجی‌های ارجاع‌شده توسط دبیر ──
+  useEffect(() => {
+    let alive = true
+    setAssignedError('')
+    client
+      .get('/api/student/assigned-diagnostics')
+      .then(({ data }) => {
+        if (!alive) return
+        setAssigned({
+          pending: Array.isArray(data?.pending) ? data.pending : [],
+          completed: Array.isArray(data?.completed) ? data.completed : [],
+        })
+      })
+      .catch((err) => alive && setAssignedError(friendlyError(err)))
+    return () => {
+      alive = false
+    }
+  }, [])
+
+  const assignedBySession = useMemo(() => {
+    const map = {}
+    for (const a of assigned.completed ?? []) {
+      if (a.session_id) map[String(a.session_id)] = a
+    }
+    return map
+  }, [assigned.completed])
+
+  const startAssigned = async (assignment) => {
+    setAssignedError('')
+    setStartingAssignment(assignment.id)
+    try {
+      const { data } = await client.post(
+        `/api/student/assigned-diagnostics/${assignment.id}/start`,
+        {},
+        { timeout: 60000 },
+      )
+      navigate(`/exam/${data.session_id}`, {
+        state: { assignmentId: assignment.id, fromAssignment: true },
+      })
+    } catch (err) {
+      setAssignedError(friendlyError(err))
+    } finally {
+      setStartingAssignment('')
+    }
+  }
 
   const selectedConcept = useMemo(
     () => concepts.find((c) => String(c.id) === String(conceptId)) ?? null,
@@ -542,6 +620,80 @@ export default function StudentDashboard() {
         </>
       )}
 
+      {/* ── فهم‌سنجی‌های ارجاع‌شده توسط دبیر — بالاترین اولویت ── */}
+      {(assigned.pending.length > 0 || assignedError) && (
+        <section
+          className="relative overflow-hidden rounded-3xl border border-emerald-200 bg-gradient-to-bl from-emerald-50 via-white to-teal-50 p-5 shadow-soft sm:p-6"
+          aria-label="فهم‌سنجی‌های ارجاع‌شده توسط دبیر"
+        >
+          <div className="pointer-events-none absolute -left-10 -top-14 h-40 w-40 rounded-full bg-emerald-200/30 blur-2xl" aria-hidden />
+          <div className="relative flex flex-wrap items-start justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <span className="rounded-2xl bg-emerald-700 p-2.5 text-white shadow-card">
+                <ClipboardList className="h-5 w-5" />
+              </span>
+              <div>
+                <h2 className="text-[14px] font-black text-emerald-950">فهم‌سنجی‌های ارجاع‌شده توسط دبیر</h2>
+                <p className="mt-0.5 text-[11px] font-medium leading-6 text-slate-500">
+                  این مبحث را دبیرت برای تو انتخاب کرده؛ سؤال‌ها از قبل آماده‌اند و آزمون بی‌درنگ شروع می‌شود.
+                </p>
+              </div>
+            </div>
+            <span className="chip bg-white text-emerald-800 ring-1 ring-emerald-200">
+              {toFarsiNumber(assigned.pending.length)} فهم‌سنجی در انتظار
+            </span>
+          </div>
+
+          {assignedError && (
+            <p className="relative mt-3 rounded-xl bg-amber-50 px-3 py-2 text-[11px] font-bold text-amber-900 ring-1 ring-amber-200" role="alert">
+              {assignedError}
+            </p>
+          )}
+
+          <ul className="relative mt-4 grid gap-3 md:grid-cols-2">
+            {assigned.pending.map((a) => (
+              <li
+                key={a.id}
+                className="flex flex-col rounded-2xl border border-emerald-100 bg-white p-4 shadow-sm transition hover:shadow-lift"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="min-w-0 text-[12px] font-black leading-6 text-brand-950">
+                    <span className="text-emerald-700">{subjectFa(a.subject)}</span>
+                    <span className="mx-1.5 text-slate-300">·</span>
+                    {a.topic_title}
+                  </span>
+                  <span className="chip bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200">
+                    {toFarsiNumber((a.stages_payload?.question_count ?? 10))} سؤال
+                  </span>
+                </div>
+                <p className="mt-1.5 text-[10.5px] font-medium text-slate-500">
+                  دبیر: {a.teacher_name || 'دبیر'} · تاریخ ارجاع: {faDateShort(a.created_at)}
+                </p>
+                {a.note && (
+                  <p className="mt-1.5 rounded-xl bg-slate-50 px-2.5 py-1.5 text-[10.5px] font-medium leading-5 text-slate-600">
+                    یادداشت دبیر: {a.note}
+                  </p>
+                )}
+                <button
+                  type="button"
+                  onClick={() => startAssigned(a)}
+                  disabled={startingAssignment === a.id}
+                  className="mt-3 inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-700 px-3 py-2.5 text-[11px] font-black text-white shadow-card transition hover:bg-emerald-800 disabled:opacity-60"
+                >
+                  {startingAssignment === a.id ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Send className="h-4 w-4" />
+                  )}
+                  شروع فوری فهم‌سنجی
+                  <ArrowLeft className="h-4 w-4" />
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
       {/* ── تاریخچهٔ آزمون‌های من — دادهٔ واقعی دیتابیس (GET /api/student/history) ── */}
       <section className="card p-6 sm:p-7" aria-label="تاریخچهٔ آزمون‌های من">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -570,6 +722,11 @@ export default function StudentDashboard() {
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="min-w-0 text-[12px] font-black leading-6 text-brand-950">
                     <span className="text-brand-600">{h.subject ? subjectLabel(h) : '—'}</span> · {h.concept_name}
+                    {assignedBySession[String(h.session_id)] && (
+                      <span className="ms-2 inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2 py-0.5 text-[9px] font-black text-indigo-800 ring-1 ring-indigo-200">
+                        <BadgeCheck className="h-3 w-3" /> ارجاع دبیر
+                      </span>
+                    )}
                   </span>
                   <span className={`chip ring-1 ${HISTORY_CHIP[h.comprehension] ?? HISTORY_CHIP.insufficient}`}>
                     {h.comprehension_label}

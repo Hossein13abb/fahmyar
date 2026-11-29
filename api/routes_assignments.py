@@ -22,7 +22,8 @@ from api.routes_auth import get_current_user, require_roles
 from models.assignment import DiagnosticAssignment, TeacherDiagnostic
 from models.concept import Concept
 from models.database import get_db
-from models.question import AssessmentSession
+from config import settings
+from models.question import AssessmentSession, Question
 from models.user import User
 
 router = APIRouter(prefix="/api", tags=["assignments"])
@@ -97,6 +98,12 @@ def complete_assignments_for_session(db: Session, session: AssessmentSession) ->
         ):
             candidates[a.id] = a
 
+    meta = next(
+        (h for h in (session.current_hypotheses or []) if isinstance(h, dict) and h.get("type") == "exam_meta"),
+        {},
+    )
+    tier = meta.get("tier") or meta.get("mastery_status") if isinstance(meta, dict) else None
+
     now = datetime.utcnow()
     completed = 0
     for assignment in candidates.values():
@@ -104,6 +111,8 @@ def complete_assignments_for_session(db: Session, session: AssessmentSession) ->
             continue
         assignment.session_id = session.id
         assignment.status = "completed"
+        if tier and not assignment.tier:
+            assignment.tier = str(tier)[:40]
         if assignment.completed_at is None:
             assignment.completed_at = now
         completed += 1
@@ -166,6 +175,15 @@ def _student_view(assignment: DiagnosticAssignment) -> dict:
     return data
 
 
+def _student_view_with_teacher(db: Session, assignment: DiagnosticAssignment) -> dict:
+    data = _student_view(assignment)
+    teacher = db.query(User).filter(User.id == assignment.teacher_id).first()
+    data["teacher_name"] = (
+        (teacher.full_name or "").strip() or teacher.username if teacher else None
+    )
+    return data
+
+
 def _student_payload(stages_payload: dict | None) -> dict | None:
     """قالبِ آمادهٔ سؤال را برای دانش‌آموز پاک‌سازی می‌کند.
 
@@ -225,9 +243,20 @@ def list_student_assignments(
         else {}
     )
 
+    teacher_ids = {a.teacher_id for a in rows}
+    teachers = (
+        {u.id: u for u in db.query(User).filter(User.id.in_(teacher_ids)).all()}
+        if teacher_ids
+        else {}
+    )
+
     def view(a: DiagnosticAssignment) -> dict:
         data = _student_view(a)
         diag = diags.get(a.teacher_diagnostic_id) if a.teacher_diagnostic_id else None
+        teacher = teachers.get(a.teacher_id)
+        data["teacher_name"] = (
+            (teacher.full_name or "").strip() or teacher.username if teacher else None
+        )
         data["diagnostic_title"] = diag.title if diag else None
         data["stages_payload"] = _student_payload(diag.stages_payload) if diag else None
         return data
@@ -611,3 +640,154 @@ def complete_student_assignment(
     db.commit()
     db.refresh(assignment)
     return assignment.to_public_dict()
+
+
+def _question_rows_from_payload(concept_id: int, diag: TeacherDiagnostic) -> list[Question]:
+    """۱۰ سؤالِ ذخیره‌شده را به ردیف‌های Question تبدیل می‌کند — بدونِ فراخوانیِ مدل."""
+    rows: list[Question] = []
+    for snap in (diag.stages_payload or {}).get("questions") or []:
+        if not isinstance(snap, dict) or not snap.get("text"):
+            continue
+        rubric = dict(snap.get("rubric") or {})
+        for key in (
+            "stage",
+            "stage_slot",
+            "stage_title",
+            "options",
+            "correct_option_index",
+            "forbidden_words",
+            "expected_logic",
+        ):
+            if rubric.get(key) is None and snap.get(key) is not None:
+                rubric[key] = snap.get(key)
+        rows.append(
+            Question(
+                concept_id=concept_id,
+                text=str(snap.get("text")),
+                question_type=str(snap.get("exam_type") or "conceptual"),
+                difficulty=str(snap.get("difficulty") or "medium"),
+                cognitive_type=str(snap.get("cognitive_type") or "conceptual"),
+                rubric=rubric,
+                mapped_propositions=list(snap.get("mapped_propositions") or []),
+                mapped_misconceptions=list(snap.get("mapped_misconceptions") or []),
+                source="ai_generated",
+                ai_model_used=diag.model_name,
+                generation_cost_usd=0.0,
+            )
+        )
+    return rows
+
+
+@router.post("/student/assigned-diagnostics/{assignment_id}/start")
+def start_assigned_diagnostic(
+    assignment_id: str,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """شروعِ آزمون از روی الگویِ ذخیره‌شدهٔ معلم — بدونِ هیچ فراخوانیِ تازهٔ مدل.
+
+    سؤال‌ها به Question تبدیل و به یک جلسهٔ واقعی وصل می‌شوند، تا همان
+    ExamRoom و همان تحلیلِ Cross-Check همیشگی اجرا شود. اگر جلسهٔ فعالی
+    از قبل ساخته شده باشد، همان برگردانده می‌شود (ادامه، نه ساختِ دوباره).
+    """
+    if user.role != "student":
+        raise HTTPException(status_code=403, detail="این بخش مخصوص دانش‌آموزان است.")
+
+    assignment = _get_assignment_or_404(db, assignment_id)
+    if assignment.student_id != user.id:
+        raise HTTPException(status_code=403, detail="این تکلیف برای شما ثبت نشده است.")
+    if assignment.status == "completed":
+        raise HTTPException(status_code=422, detail="این فهم‌سنجی قبلاً ثبت شده است.")
+
+    diag = (
+        db.query(TeacherDiagnostic)
+        .filter(TeacherDiagnostic.id == assignment.teacher_diagnostic_id)
+        .first()
+        if assignment.teacher_diagnostic_id
+        else None
+    )
+    if diag is None:
+        raise HTTPException(status_code=422, detail="برای این تکلیف الگوی سؤالی ذخیره نشده است.")
+
+    from api.routes_assessment import _question_to_exam_dict
+
+    # ── ادامهٔ جلسهٔ نیمه‌تمام ──
+    if assignment.session_id:
+        existing = (
+            db.query(AssessmentSession)
+            .filter(AssessmentSession.id == assignment.session_id, AssessmentSession.student_id == user.id)
+            .first()
+        )
+        if existing is not None and existing.status in ("active", "paused"):
+            booklet_ids = [
+                qid
+                for h in (existing.current_hypotheses or [])
+                if isinstance(h, dict) and h.get("type") == "exam_booklet"
+                for qid in (h.get("question_ids") or [])
+            ]
+            questions = (
+                db.query(Question).filter(Question.id.in_(booklet_ids)).all()
+                if booklet_ids
+                else []
+            )
+            position = {qid: i for i, qid in enumerate(booklet_ids)}
+            questions.sort(key=lambda q: position.get(q.id, 0))
+            return {
+                "session_id": existing.id,
+                "assignment": _student_view_with_teacher(db, assignment),
+                "questions": [_question_to_exam_dict(q, i + 1) for i, q in enumerate(questions)],
+                "resumed": True,
+            }
+
+    concept = _resolve_concept(
+        db,
+        subject=diag.subject,
+        grade=diag.grade,
+        topic_id=diag.topic_id,
+        topic_title=diag.topic_title,
+        concept_id=diag.concept_id,
+    )
+    rows = _question_rows_from_payload(concept.id, diag)
+    if not rows:
+        raise HTTPException(status_code=422, detail="الگوی سؤالیِ این تکلیف خالی است.")
+    for row in rows:
+        db.add(row)
+    db.flush()
+
+    session = AssessmentSession(
+        student_id=user.id,
+        trigger_type="topic_selection",
+        trigger_detail=(
+            f'{{"kind":"exam_booklet","source":"teacher_diagnostic",'
+            f'"assignment_id":"{assignment.id}","diagnostic_id":"{diag.id}"}}'
+        ),
+        concept_id=concept.id,
+        status="active",
+        time_limit_seconds=settings.SESSION_TIME_LIMIT_SECONDS,
+        evidence_log=[],
+        current_hypotheses=[
+            {"type": "assignment", "assignment_id": assignment.id},
+            {
+                "type": "exam_booklet",
+                "question_ids": [q.id for q in rows],
+                "ai_model_used": diag.model_name,
+                "generation_cost_usd": 0.0,
+                "source": "teacher_diagnostic",
+                "diagnostic_id": diag.id,
+            },
+        ],
+    )
+    db.add(session)
+    db.flush()
+
+    assignment.session_id = session.id
+    assignment.status = "in_progress"
+    db.commit()
+    db.refresh(session)
+
+    return {
+        "session_id": session.id,
+        "assignment": _student_view_with_teacher(db, assignment),
+        "questions": [_question_to_exam_dict(q, i + 1) for i, q in enumerate(rows)],
+        "resumed": False,
+    }
