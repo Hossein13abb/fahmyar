@@ -15,6 +15,7 @@ import LandingPage from './pages/LandingPage'
 import StudentDashboard from './pages/StudentDashboard'
 import ExamRoom from './pages/ExamRoom'
 import ReportView from './pages/ReportView'
+import ExamPlayer from './pages/ExamPlayer'
 import SchoolStaffDashboard from './pages/SchoolStaffDashboard'
 import LoadingSpinner from './components/LoadingSpinner'
 
@@ -74,6 +75,7 @@ export default function App() {
           <Route element={<RequireAuth roles={['student']} />}>
             <Route path="/dashboard" element={<StudentDashboard />} />
             <Route path="/exam/:sessionId" element={<ExamRoom />} />
+            <Route path="/quiz/:examId" element={<ExamPlayer />} />
             <Route path="/report/:sessionId" element={<ReportView mode="student" />} />
           </Route>
 

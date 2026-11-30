@@ -78,6 +78,7 @@ from api.routes_exam import router as exam_router  # noqa: E402
 from api.routes_admin import router as admin_router  # noqa: E402
 from api.routes_tutor import router as tutor_router  # noqa: E402
 from api.routes_assignments import router as assignments_router  # noqa: E402
+from api.routes_exams import router as exams_router  # noqa: E402
 
 app.include_router(auth_router)
 app.include_router(ai_models_router)
@@ -86,6 +87,7 @@ app.include_router(exam_router)
 app.include_router(admin_router)
 app.include_router(tutor_router)
 app.include_router(assignments_router)
+app.include_router(exams_router)
 
 
 @app.get("/", tags=["meta"])

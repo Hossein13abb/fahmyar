@@ -26,6 +26,10 @@ import {
   CheckCircle2,
   Clock3,
   ExternalLink,
+  Timer,
+  Brain,
+  Target,
+  Trash2,
 } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
 import ExamBuilder from './ExamBuilder'
@@ -128,6 +132,7 @@ const TABS = [
   { key: 'overview', label: 'وضعیت ادراک مفهومی و نتایج اخیر', Icon: Activity },
   { key: 'students', label: 'کلاس‌ها و دانش‌آموزان', Icon: Users },
   { key: 'assignments', label: 'تکالیف و فهم‌سنجی‌ها', Icon: ListChecks },
+  { key: 'exams', label: 'آزمون‌های تستی و آنلاین', Icon: ClipboardCheck },
   { key: 'builder', label: 'طراحی آزمون', Icon: ClipboardEdit },
 ]
 
@@ -171,6 +176,33 @@ export default function SchoolStaffDashboard() {
   const [resultsLoading, setResultsLoading] = useState(false)
   const [resultsError, setResultsError] = useState('')
 
+  // ── آزمون‌های تستی آنلاین ──
+  const [exams, setExams] = useState(null)
+  const [examLoading, setExamLoading] = useState(false)
+  const [examError, setExamError] = useState('')
+  const [showExamModal, setShowExamModal] = useState(false)
+  const [examMode, setExamMode] = useState('ai')
+  const [examForm, setExamForm] = useState({
+    subject: 'geometry',
+    grade: 11,
+    topic_title: '',
+    title: '',
+    duration: 30,
+    count: 3,
+  })
+  const [draftQuestions, setDraftQuestions] = useState([])
+  const [aiLoading, setAiLoading] = useState(false)
+  const [examSaveError, setExamSaveError] = useState('')
+  const [savingExam, setSavingExam] = useState(false)
+  const [manualQ, setManualQ] = useState({ text: '', options: ['', '', '', ''], correct: 0 })
+  const [openExam, setOpenExam] = useState(null)
+  const [examSubs, setExamSubs] = useState(null)
+  const [recs, setRecs] = useState(null)
+  const [drawerLoading, setDrawerLoading] = useState(false)
+  const [drawerError, setDrawerError] = useState('')
+  const [prescribing, setPrescribing] = useState('')
+  const [prescribeMsg, setPrescribeMsg] = useState('')
+
   const loadResults = useCallback(async (showSpinner = false) => {
     if (showSpinner) setRefreshing(true)
     setError('')
@@ -206,6 +238,155 @@ export default function SchoolStaffDashboard() {
   useEffect(() => {
     if (tab === 'assignments' && diags === null) loadDiagnostics()
   }, [tab, diags, loadDiagnostics])
+
+  const loadExams = useCallback(async () => {
+    setExamLoading(true)
+    setExamError('')
+    try {
+      const { data } = await client.get('/api/teacher/exams')
+      setExams(Array.isArray(data?.exams) ? data.exams : [])
+    } catch (err) {
+      setExamError(friendlyError(err))
+    } finally {
+      setExamLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (tab === 'exams' && exams === null) loadExams()
+  }, [tab, exams, loadExams])
+
+  const generateDraft = async () => {
+    setExamSaveError('')
+    if (examForm.topic_title.trim().length < 2) {
+      setExamSaveError('مبحث را بنویس.')
+      return
+    }
+    setAiLoading(true)
+    try {
+      const { data } = await client.post(
+        '/api/teacher/exams/generate-ai-draft',
+        {
+          subject: examForm.subject,
+          grade: Number(examForm.grade),
+          topic_id: '',
+          topic_title: examForm.topic_title.trim(),
+          question_count: Number(examForm.count),
+        },
+        { timeout: 180000 },
+      )
+      setDraftQuestions(Array.isArray(data?.questions) ? data.questions : [])
+      if (!examForm.title.trim()) {
+        setExamForm((f) => ({ ...f, title: `آزمون تستی ${f.topic_title.trim()}` }))
+      }
+    } catch (err) {
+      setExamSaveError(friendlyError(err))
+    } finally {
+      setAiLoading(false)
+    }
+  }
+
+  const addManualQuestion = () => {
+    setExamSaveError('')
+    const text = manualQ.text.trim()
+    const options = manualQ.options.map((o) => o.trim())
+    if (text.length < 5 || options.some((o) => !o)) {
+      setExamSaveError('متن سؤال و هر چهار گزینه را کامل کن.')
+      return
+    }
+    const traps = {}
+    options.forEach((_, i) => {
+      if (i !== Number(manualQ.correct)) {
+        traps[String(i)] = {
+          misconception_text: 'درکِ ناقصِ همین مبحث',
+          topic_id: 'manual_gap',
+          topic_title: examForm.topic_title.trim() || 'مبحث آزمون',
+        }
+      }
+    })
+    setDraftQuestions((list) => [
+      ...list,
+      {
+        id: `q${list.length + 1}`,
+        text,
+        options,
+        correct_option_index: Number(manualQ.correct),
+        distractors_misconception: traps,
+      },
+    ])
+    setManualQ({ text: '', options: ['', '', '', ''], correct: 0 })
+  }
+
+  const saveExam = async () => {
+    setExamSaveError('')
+    if (!examForm.title.trim() || draftQuestions.length === 0) {
+      setExamSaveError('عنوان آزمون و حداقل یک سؤال لازم است.')
+      return
+    }
+    setSavingExam(true)
+    try {
+      await client.post('/api/teacher/exams', {
+        title: examForm.title.trim(),
+        subject: examForm.subject,
+        grade: Number(examForm.grade),
+        duration_minutes: Number(examForm.duration),
+        questions: draftQuestions,
+      })
+      setShowExamModal(false)
+      setDraftQuestions([])
+      setExamForm((f) => ({ ...f, title: '', topic_title: '' }))
+      await loadExams()
+    } catch (err) {
+      setExamSaveError(friendlyError(err))
+    } finally {
+      setSavingExam(false)
+    }
+  }
+
+  const openExamDrawer = async (exam) => {
+    setOpenExam(exam)
+    setExamSubs(null)
+    setRecs(null)
+    setDrawerError('')
+    setPrescribeMsg('')
+    setDrawerLoading(true)
+    try {
+      const [subs, rec] = await Promise.all([
+        client.get(`/api/teacher/exams/${exam.id}/submissions`),
+        client.get(`/api/teacher/exams/${exam.id}/prescription-recommendations`),
+      ])
+      setExamSubs(subs.data)
+      setRecs(rec.data)
+    } catch (err) {
+      setDrawerError(friendlyError(err))
+    } finally {
+      setDrawerLoading(false)
+    }
+  }
+
+  const applyPrescription = async (rec) => {
+    if (!openExam) return
+    setPrescribing(rec.topic_id + rec.misconception_text)
+    setPrescribeMsg('')
+    setDrawerError('')
+    try {
+      const { data } = await client.post(
+        `/api/teacher/exams/${openExam.id}/apply-prescription`,
+        {
+          topic_id: rec.topic_id || 'concept_gap',
+          topic_title: rec.topic_title || 'بدفهمی شناسایی‌شده',
+          student_ids: rec.affected_students.map((s) => s.student_id),
+        },
+        { timeout: 240000 },
+      )
+      setPrescribeMsg(`فهم‌سنجی ۵ مرحله‌ای ساخته شد و برای ${toFarsiNumber(data.assignment_count)} دانش‌آموز ارسال شد.`)
+      setDiags(null)
+    } catch (err) {
+      setDrawerError(friendlyError(err))
+    } finally {
+      setPrescribing('')
+    }
+  }
 
   const openResults = async (diag) => {
     setResultsFor(diag)
@@ -1107,8 +1288,324 @@ export default function SchoolStaffDashboard() {
         </div>
       )}
 
+      {/* ══════════ تب ۴: آزمون‌های تستی و آنلاین ══════════ */}
+      {tab === 'exams' && (
+        <div className="space-y-4">
+          <section className="card flex flex-wrap items-center justify-between gap-3 p-5">
+            <div className="flex items-center gap-3">
+              <span className="rounded-2xl bg-sky-50 p-2.5 text-sky-700 ring-1 ring-sky-100">
+                <ClipboardCheck className="h-5 w-5" />
+              </span>
+              <div>
+                <h2 className="text-[13px] font-black text-slate-800">آزمون‌های تستی و آنلاین</h2>
+                <p className="text-[10px] font-medium text-slate-400">
+                  سؤال چهارگزینه‌ای با دامِ مفهومی؛ هر گزینهٔ نادرست یک بدفهمی را شناسایی می‌کند.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setExamSaveError('')
+                setShowExamModal(true)
+              }}
+              className="inline-flex items-center gap-1.5 rounded-2xl bg-slate-800 px-4 py-2.5 text-[11px] font-black text-white shadow-card transition hover:bg-slate-900"
+            >
+              <PlusCircle className="h-4 w-4" /> ساخت آزمون تستی جدید
+            </button>
+          </section>
+
+          {examError && (
+            <p className="rounded-2xl bg-amber-50 px-4 py-3 text-[11px] font-bold text-amber-900 ring-1 ring-amber-200" role="alert">{examError}</p>
+          )}
+
+          {examLoading || exams === null ? (
+            <div className="flex items-center justify-center gap-2 py-10 text-[12px] font-bold text-slate-500">
+              <Loader2 className="h-5 w-5 animate-spin text-sky-600" /> در حال دریافت آزمون‌ها…
+            </div>
+          ) : exams.length === 0 ? (
+            <div className="rounded-3xl border border-dashed border-slate-200 bg-white/60 px-5 py-12 text-center">
+              <ClipboardCheck className="mx-auto h-8 w-8 text-slate-300" />
+              <p className="mt-3 text-[12px] font-black text-slate-600">هنوز آزمون تستی نساخته‌ای.</p>
+              <p className="mt-1 text-[10.5px] font-medium text-slate-400">با «ساخت آزمون تستی جدید» شروع کن؛ AI می‌تواند سؤال‌ها و دام‌ها را پیشنهاد بدهد.</p>
+            </div>
+          ) : (
+            <div className="grid gap-3 md:grid-cols-2">
+              {exams.map((ex) => (
+                <article key={ex.id} className="rounded-3xl border border-slate-200/70 bg-white p-5 shadow-soft transition hover:shadow-lift">
+                  <p className="text-[11px] font-black text-sky-700">
+                    {subjectFa(ex.subject)} <span className="text-slate-300">·</span> پایهٔ {toFarsiNumber(ex.grade ?? '—')}
+                  </p>
+                  <h3 className="mt-1 truncate text-[13px] font-black text-slate-800" title={ex.title}>{ex.title}</h3>
+                  <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] font-medium text-slate-400">
+                    <span className="inline-flex items-center gap-1"><ListChecks className="h-3.5 w-3.5" /> {toFarsiNumber(ex.question_count)} سؤال</span>
+                    <span className="inline-flex items-center gap-1"><Timer className="h-3.5 w-3.5" /> {toFarsiNumber(ex.duration_minutes)} دقیقه</span>
+                    <span className="inline-flex items-center gap-1"><Users className="h-3.5 w-3.5" /> {toFarsiNumber(ex.stats?.submission_count ?? 0)} پاسخ‌نامه</span>
+                    <span className="inline-flex items-center gap-1"><TrendingUp className="h-3.5 w-3.5" /> میانگین {typeof ex.stats?.average_score === 'number' ? toFarsiNumber(Math.round(ex.stats.average_score)) : '—'}</span>
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => openExamDrawer(ex)}
+                    className="mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded-2xl border border-sky-200 bg-sky-50/70 px-3 py-2.5 text-[11px] font-black text-sky-800 transition hover:bg-sky-100"
+                  >
+                    <Target className="h-4 w-4" /> مشاهده کارنامه و تجویز هوشمند
+                  </button>
+                </article>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* ══════════ تب ۴: طراحی آزمون ══════════ */}
       {tab === 'builder' && <ExamBuilder embedded />}
+
+      {/* ══════════ مودالِ ساختِ آزمون تستی ══════════ */}
+      {showExamModal && (
+        <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-slate-900/40 p-4 backdrop-blur-sm" role="dialog" aria-modal="true">
+          <div className="my-6 w-full max-w-2xl rounded-3xl bg-white p-6 shadow-lift">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 className="text-[14px] font-black text-slate-800">ساخت آزمون تستی جدید</h2>
+                <p className="mt-1 text-[10.5px] font-medium text-slate-400">پیش‌نویسِ AI را بازبینی کن یا سؤال را دستی بنویس؛ هر گزینهٔ نادرست یک دامِ مفهومی دارد.</p>
+              </div>
+              <button type="button" onClick={() => setShowExamModal(false)} aria-label="بستن" className="rounded-xl p-1.5 text-slate-400 hover:bg-slate-100">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="mt-4 flex gap-1.5 rounded-2xl bg-slate-100 p-1">
+              {[
+                { key: 'ai', label: 'تولید هوشمند با AI', Icon: Sparkles },
+                { key: 'manual', label: 'نوشتن دستی', Icon: ClipboardEdit },
+              ].map(({ key, label, Icon }) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => setExamMode(key)}
+                  className={`flex flex-1 items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-[11px] font-black transition ${
+                    examMode === key ? 'bg-white text-slate-800 shadow-sm' : 'text-slate-500'
+                  }`}
+                >
+                  <Icon className="h-4 w-4" /> {label}
+                </button>
+              ))}
+            </div>
+
+            <div className="mt-4 grid gap-3 sm:grid-cols-2">
+              <label className="block">
+                <span className="label">درس</span>
+                <select value={examForm.subject} onChange={(e) => setExamForm((f) => ({ ...f, subject: e.target.value }))} className="input">
+                  {SUBJECT_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                </select>
+              </label>
+              <label className="block">
+                <span className="label">پایه</span>
+                <select value={examForm.grade} onChange={(e) => setExamForm((f) => ({ ...f, grade: Number(e.target.value) }))} className="input">
+                  {[10, 11, 12].map((g) => <option key={g} value={g}>پایهٔ {toFarsiNumber(g)}</option>)}
+                </select>
+              </label>
+              <label className="block">
+                <span className="label">مبحث</span>
+                <input value={examForm.topic_title} onChange={(e) => setExamForm((f) => ({ ...f, topic_title: e.target.value }))} placeholder="مثلاً دامنهٔ توابع رادیکالی" className="input" />
+              </label>
+              <label className="block">
+                <span className="label">عنوان آزمون</span>
+                <input value={examForm.title} onChange={(e) => setExamForm((f) => ({ ...f, title: e.target.value }))} placeholder="مثلاً آزمون تستی فصل ۱" className="input" />
+              </label>
+              <label className="block">
+                <span className="label">مدت (دقیقه)</span>
+                <input type="number" min="1" max="180" value={examForm.duration} onChange={(e) => setExamForm((f) => ({ ...f, duration: Number(e.target.value) }))} className="input" />
+              </label>
+              {examMode === 'ai' && (
+                <label className="block">
+                  <span className="label">تعداد سؤال</span>
+                  <select value={examForm.count} onChange={(e) => setExamForm((f) => ({ ...f, count: Number(e.target.value) }))} className="input">
+                    {[3, 4, 5].map((n) => <option key={n} value={n}>{toFarsiNumber(n)} سؤال</option>)}
+                  </select>
+                </label>
+              )}
+            </div>
+
+            {examMode === 'ai' && (
+              <button
+                type="button"
+                onClick={generateDraft}
+                disabled={aiLoading}
+                className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-sky-700 py-3 text-[12px] font-black text-white transition hover:bg-sky-800 disabled:opacity-70"
+              >
+                {aiLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
+                {aiLoading ? 'در حال تولید سؤال و دام‌های مفهومی…' : 'تولید هوشمند سوالات بر اساس دام‌های مفهومی'}
+              </button>
+            )}
+
+            {examMode === 'manual' && (
+              <div className="mt-3 rounded-2xl border border-slate-200 p-3">
+                <p className="text-[11px] font-black text-slate-700">سؤال دستی</p>
+                <textarea
+                  rows={2}
+                  value={manualQ.text}
+                  onChange={(e) => setManualQ((q) => ({ ...q, text: e.target.value }))}
+                  placeholder="متن سؤال…"
+                  className="input mt-2 resize-y"
+                />
+                <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                  {manualQ.options.map((opt, i) => (
+                    <div key={i} className="flex items-center gap-1.5">
+                      <input
+                        type="radio"
+                        name="manual-correct"
+                        checked={Number(manualQ.correct) === i}
+                        onChange={() => setManualQ((q) => ({ ...q, correct: i }))}
+                        aria-label={`گزینهٔ درست ${i + 1}`}
+                        className="h-4 w-4 text-emerald-700"
+                      />
+                      <input
+                        value={opt}
+                        onChange={(e) => setManualQ((q) => ({ ...q, options: q.options.map((o, idx) => (idx === i ? e.target.value : o)) }))}
+                        placeholder={`گزینهٔ ${toFarsiNumber(i + 1)}`}
+                        className="input"
+                      />
+                    </div>
+                  ))}
+                </div>
+                <button type="button" onClick={addManualQuestion} className="mt-2 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-[10.5px] font-black text-emerald-800">
+                  افزودن سؤال به آزمون
+                </button>
+              </div>
+            )}
+
+            {draftQuestions.length > 0 && (
+              <div className="mt-4 space-y-2">
+                <p className="text-[11px] font-black text-slate-600">سؤال‌های آماده ({toFarsiNumber(draftQuestions.length)})</p>
+                {draftQuestions.map((q, qi) => (
+                  <div key={`${q.id}-${qi}`} className="rounded-2xl border border-slate-200 p-3">
+                    <div className="flex items-start justify-between gap-2">
+                      <p className="text-[11px] font-black leading-6 text-slate-700">{toFarsiNumber(qi + 1)}. {q.text}</p>
+                      <button type="button" onClick={() => setDraftQuestions((list) => list.filter((_, idx) => idx !== qi))} aria-label="حذف سؤال" className="text-slate-300 hover:text-rose-500">
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                    <div className="mt-1.5 grid gap-1 sm:grid-cols-2">
+                      {q.options.map((o, oi) => (
+                        <span key={oi} className={`rounded-lg px-2 py-1 text-[10px] font-bold ${oi === Number(q.correct_option_index) ? 'bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200' : 'bg-slate-50 text-slate-500'}`}>
+                          {toFarsiNumber(oi + 1)}. {o}
+                        </span>
+                      ))}
+                    </div>
+                    {Object.keys(q.distractors_misconception ?? {}).length > 0 && (
+                      <p className="mt-1.5 text-[9.5px] font-medium text-amber-700">
+                        دام‌ها: {Object.values(q.distractors_misconception).map((t) => t.misconception_text).filter(Boolean).join(' · ')}
+                      </p>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {examSaveError && (
+              <p className="mt-3 rounded-xl bg-rose-50 px-3 py-2 text-[11px] font-bold text-rose-800 ring-1 ring-rose-200" role="alert">{examSaveError}</p>
+            )}
+
+            <button
+              type="button"
+              onClick={saveExam}
+              disabled={savingExam || draftQuestions.length === 0}
+              className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-emerald-700 py-3 text-[12px] font-black text-white shadow-card transition hover:bg-emerald-800 disabled:opacity-50"
+            >
+              {savingExam ? <Loader2 className="h-4 w-4 animate-spin" /> : <ClipboardCheck className="h-4 w-4" />}
+              ذخیره و انتشار آزمون
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* ══════════ کشوی نتایج آزمون + تجویز ══════════ */}
+      {openExam && (
+        <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-slate-900/40 p-4 backdrop-blur-sm" role="dialog" aria-modal="true">
+          <div className="my-6 w-full max-w-3xl rounded-3xl bg-white p-6 shadow-lift">
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-[11px] font-black text-sky-700">{subjectFa(openExam.subject)} · پایهٔ {toFarsiNumber(openExam.grade ?? '—')}</p>
+                <h2 className="mt-1 truncate text-[14px] font-black text-slate-800">{openExam.title}</h2>
+              </div>
+              <button type="button" onClick={() => setOpenExam(null)} aria-label="بستن" className="rounded-xl p-1.5 text-slate-400 hover:bg-slate-100">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {drawerLoading ? (
+              <div className="flex items-center justify-center gap-2 py-12 text-[12px] font-bold text-slate-500">
+                <Loader2 className="h-5 w-5 animate-spin text-sky-600" /> در حال دریافت پاسخ‌نامه‌ها و تحلیل دام‌ها…
+              </div>
+            ) : drawerError ? (
+              <p className="mt-4 rounded-xl bg-amber-50 px-3 py-2 text-[11px] font-bold text-amber-900 ring-1 ring-amber-200" role="alert">{drawerError}</p>
+            ) : (
+              <>
+                <div className="mt-4 overflow-x-auto rounded-2xl border border-slate-200/70">
+                  <table className="w-full min-w-[480px] text-right">
+                    <thead>
+                      <tr className="bg-slate-50/80 text-[10px] font-black text-slate-400">
+                        <th className="px-4 py-2.5">دانش‌آموز</th>
+                        <th className="px-4 py-2.5">نمره</th>
+                        <th className="px-4 py-2.5">زمان ثبت</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {(examSubs?.submissions ?? []).length === 0 ? (
+                        <tr><td colSpan={3} className="px-4 py-8 text-center text-[11px] font-bold text-slate-400">هنوز پاسخ‌نامه‌ای ثبت نشده است.</td></tr>
+                      ) : (examSubs?.submissions ?? []).map((sub) => (
+                        <tr key={sub.id} className="text-[11px]">
+                          <td className="px-4 py-3 font-black text-slate-700">{sub.student_name}</td>
+                          <td className="px-4 py-3 font-bold text-slate-600">{toFarsiNumber(Math.round(sub.score))} از ۱۰۰</td>
+                          <td className="px-4 py-3 text-[10px] font-medium text-slate-500">{faDate(sub.submitted_at)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+
+                <div className="mt-4 rounded-2xl border border-amber-200/70 bg-amber-50/40 p-4">
+                  <h3 className="flex items-center gap-1.5 text-[12px] font-black text-amber-900">
+                    <Target className="h-4 w-4" /> تحلیل ریشه‌ای دام‌های تستی و تجویز جبرانی
+                  </h3>
+                  {(recs?.recommendations ?? []).length === 0 ? (
+                    <p className="mt-2 text-[10.5px] font-medium text-amber-800/80">دامی در پاسخ‌ها پیدا نشد؛ کلاس در این آزمون دچار بدفهمیِ مشترک نیست.</p>
+                  ) : (
+                    <ul className="mt-2 space-y-2">
+                      {recs.recommendations.map((rec) => {
+                        const key = rec.topic_id + rec.misconception_text
+                        return (
+                          <li key={key} className="rounded-xl bg-white p-3 ring-1 ring-amber-100">
+                            <p className="text-[11px] font-black text-slate-800">بدفهمی: {rec.misconception_text || rec.topic_title}</p>
+                            <p className="mt-0.5 text-[10px] font-medium text-slate-500">
+                              موضوع: {rec.topic_title} · {toFarsiNumber(rec.student_count)} دانش‌آموز: {rec.affected_students.map((s) => s.student_name).join('، ')}
+                            </p>
+                            <button
+                              type="button"
+                              onClick={() => applyPrescription(rec)}
+                              disabled={prescribing === key}
+                              className="mt-2 inline-flex items-center gap-1.5 rounded-xl bg-amber-600 px-3 py-1.5 text-[10px] font-black text-white transition hover:bg-amber-700 disabled:opacity-60"
+                            >
+                              {prescribing === key ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Brain className="h-3.5 w-3.5" />}
+                              تجویز فوری فهم‌سنجی ۵ مرحله‌ای برای این دانش‌آموزان
+                            </button>
+                          </li>
+                        )
+                      })}
+                    </ul>
+                  )}
+                  {prescribeMsg && (
+                    <p className="mt-2 rounded-xl bg-emerald-50 px-3 py-2 text-[10.5px] font-black text-emerald-800 ring-1 ring-emerald-200" role="status">
+                      {prescribeMsg} برای پیگیری به تب «تکالیف و فهم‌سنجی‌ها» برو.
+                    </p>
+                  )}
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   )
 }

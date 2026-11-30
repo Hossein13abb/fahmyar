@@ -402,17 +402,24 @@ def _owned_diagnostic_or_404(db: Session, user: User, diag_id: str) -> TeacherDi
     return diag
 
 
-@router.post("/teacher/diagnostics/generate-and-assign", status_code=status.HTTP_201_CREATED)
-async def generate_and_assign(
-    body: GenerateAndAssignIn,
-    db: Session = Depends(get_db),
-    user: User = Depends(require_roles("teacher", "admin", "school_staff")),
-):
-    """تولیدِ **یک‌بارهٔ** زنجیرهٔ ۵ مرحله‌ای و توزیعِ آن به کلِ دانش‌آموزانِ هدف."""
-    if body.teacher_id is not None and body.teacher_id != user.id:
-        raise HTTPException(status_code=403, detail="شناسهٔ معلم با نشستِ فعلی هم‌خوان نیست.")
+async def create_diagnostic_and_assign(
+    db: Session,
+    *,
+    teacher_id: int,
+    subject: str,
+    grade: Optional[int],
+    topic_id: str,
+    topic_title: str,
+    title: str,
+    target_student_ids: list[int],
+    concept_id: Optional[int] = None,
+) -> tuple[TeacherDiagnostic, list[DiagnosticAssignment]]:
+    """هستهٔ مشترکِ «تولید یک‌باره + توزیع» — هم از درخواستِ مستقیم معلم، هم از
+    تجویزِ خودکارِ آزمونِ تستی صدا زده می‌شود."""
+    target_ids = list(dict.fromkeys(int(sid) for sid in target_student_ids))
+    if not target_ids:
+        raise HTTPException(status_code=422, detail="حداقل یک دانش‌آموز لازم است.")
 
-    target_ids = list(dict.fromkeys(int(sid) for sid in body.target_student_ids))
     students = db.query(User).filter(User.id.in_(target_ids), User.role == "student").all()
     found = {s.id for s in students}
     missing = [sid for sid in target_ids if sid not in found]
@@ -423,14 +430,13 @@ async def generate_and_assign(
 
     concept = _resolve_concept(
         db,
-        subject=body.subject.strip(),
-        grade=body.grade,
-        topic_id=body.topic_id,
-        topic_title=body.topic_title,
-        concept_id=body.concept_id,
+        subject=subject.strip(),
+        grade=grade,
+        topic_id=topic_id,
+        topic_title=topic_title,
+        concept_id=concept_id,
     )
 
-    # ── تولیدِ یک‌باره با همان خطِ لولهٔ آزمون جامع ──
     from ai.question_generator import generate_test_booklet
 
     try:
@@ -457,12 +463,12 @@ async def generate_and_assign(
     }
 
     diag = TeacherDiagnostic(
-        teacher_id=user.id,
-        title=(body.title or "").strip() or f"فهم‌سنجی {concept.name}",
+        teacher_id=teacher_id,
+        title=(title or "").strip() or f"فهم‌سنجی {concept.name}",
         subject=concept.subject,
-        grade=body.grade if body.grade is not None else concept.grade,
-        topic_id=body.topic_id or concept.topic,
-        topic_title=body.topic_title or concept.name,
+        grade=grade if grade is not None else concept.grade,
+        topic_id=topic_id or concept.topic,
+        topic_title=topic_title or concept.name,
         concept_id=concept.id,
         stages_payload=stages_payload,
         model_name=model_name,
@@ -474,12 +480,12 @@ async def generate_and_assign(
     assignments = []
     for student in students:
         row = DiagnosticAssignment(
-            teacher_id=user.id,
+            teacher_id=teacher_id,
             teacher_diagnostic_id=diag.id,
             student_id=student.id,
             student_name=(student.full_name or "").strip() or student.username,
             subject=concept.subject,
-            grade=body.grade if body.grade is not None else student.grade,
+            grade=grade if grade is not None else student.grade,
             topic_id=diag.topic_id,
             topic_title=diag.topic_title,
             concept_id=concept.id,
@@ -490,6 +496,30 @@ async def generate_and_assign(
 
     db.commit()
     db.refresh(diag)
+    return diag, assignments
+
+
+@router.post("/teacher/diagnostics/generate-and-assign", status_code=status.HTTP_201_CREATED)
+async def generate_and_assign(
+    body: GenerateAndAssignIn,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles("teacher", "admin", "school_staff")),
+):
+    """تولیدِ **یک‌بارهٔ** زنجیرهٔ ۵ مرحله‌ای و توزیعِ آن به کلِ دانش‌آموزانِ هدف."""
+    if body.teacher_id is not None and body.teacher_id != user.id:
+        raise HTTPException(status_code=403, detail="شناسهٔ معلم با نشستِ فعلی هم‌خوان نیست.")
+
+    diag, assignments = await create_diagnostic_and_assign(
+        db,
+        teacher_id=user.id,
+        subject=body.subject,
+        grade=body.grade,
+        topic_id=body.topic_id,
+        topic_title=body.topic_title,
+        title=body.title,
+        target_student_ids=body.target_student_ids,
+        concept_id=body.concept_id,
+    )
     return {
         "diagnostic": diag.to_public_dict(),
         "assignment_count": len(assignments),

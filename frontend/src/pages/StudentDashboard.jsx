@@ -122,6 +122,7 @@ export default function StudentDashboard() {
   const [assigned, setAssigned] = useState({ pending: [], completed: [] })
   const [assignedError, setAssignedError] = useState('')
   const [startingAssignment, setStartingAssignment] = useState('')
+  const [onlineExams, setOnlineExams] = useState([])
   const [historyError, setHistoryError] = useState('')
   const [started, setStarted] = useState(false) // false = صفحهٔ خوش‌آمد، true = جریان فهم‌سنجی
   // بارگذاری مفاهیم مسیر A
@@ -177,6 +178,17 @@ export default function StudentDashboard() {
         })
       })
       .catch((err) => alive && setAssignedError(friendlyError(err)))
+    return () => {
+      alive = false
+    }
+  }, [])
+
+  useEffect(() => {
+    let alive = true
+    client
+      .get('/api/exams')
+      .then(({ data }) => alive && setOnlineExams(Array.isArray(data?.exams) ? data.exams : []))
+      .catch(() => alive && setOnlineExams([]))
     return () => {
       alive = false
     }
@@ -618,6 +630,40 @@ export default function StudentDashboard() {
         <BookOpen className="h-4 w-4" /> هر جلسه حداکثر ۳۰ دقیقه طول می‌کشد و می‌توانی هر وقت خواستی مکث کنی.
       </p>
         </>
+      )}
+
+      {/* ── آزمون‌های تستی آنلاین ── */}
+      {onlineExams.length > 0 && (
+        <section className="card p-5 sm:p-6" aria-label="آزمون‌های تستی آنلاین">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="flex items-center gap-2 text-[14px] font-black text-brand-950">
+              <ClipboardList className="h-5 w-5 text-emerald-700" /> آزمون‌های تستی آنلاین
+            </h2>
+            <span className="chip bg-slate-100 text-slate-600 ring-1 ring-slate-200">
+              {toFarsiNumber(onlineExams.length)} آزمون
+            </span>
+          </div>
+          <ul className="mt-3 grid gap-2.5 md:grid-cols-2">
+            {onlineExams.map((ex) => (
+              <li key={ex.id} className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200/80 bg-white p-3.5">
+                <div className="min-w-0">
+                  <p className="truncate text-[12px] font-black text-slate-800">{ex.title}</p>
+                  <p className="mt-0.5 text-[10px] font-medium text-slate-400">
+                    {subjectFa(ex.subject)} · پایهٔ {toFarsiNumber(ex.grade ?? '—')} · {toFarsiNumber(ex.question_count)} سؤال ·{' '}
+                    {toFarsiNumber(ex.duration_minutes)} دقیقه
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => navigate(`/quiz/${ex.id}`)}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-slate-800 px-3 py-2 text-[10.5px] font-black text-white transition hover:bg-slate-900"
+                >
+                  ورود به آزمون <ArrowLeft className="h-3.5 w-3.5" />
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
       )}
 
       {/* ── فهم‌سنجی‌های ارجاع‌شده توسط دبیر — بالاترین اولویت ── */}
