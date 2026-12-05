@@ -93,6 +93,9 @@ class SessionManager:
 
         session = AssessmentSession(
             student_id=student.id,
+            # فاز ۵۳ — مدرسهٔ دانش‌آموز در لحظهٔ شروع ثبت می‌شود تا آمارِ
+            # سوپرادمین مستقل از کلاس و مستقل از تغییرِ عضویتِ بعدی باشد.
+            school_id=student.school_id,
             trigger_type=trigger_type,
             trigger_detail=trigger_detail,
             concept_id=concept_id,

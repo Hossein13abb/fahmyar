@@ -1,9 +1,121 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useNavigate, useParams } from 'react-router-dom'
-import { AlertTriangle, ArrowLeft, CheckCircle2, Clock3, Loader2, Send } from 'lucide-react'
+import {
+  AlertTriangle,
+  ArrowLeft,
+  CheckCircle2,
+  Clock3,
+  Flag,
+  Loader2,
+  MinusCircle,
+  Printer,
+  Send,
+  XCircle,
+} from 'lucide-react'
 import client, { friendlyError } from '../api/client'
 import { toFarsiNumber, subjectFa } from '../utils/faNumbers'
 import MathText from '../components/MathText'
+import ReportQuestionModal from '../components/cognitive/ReportQuestionModal'
+import PrintExamResult from '../print/PrintExamResult.jsx'
+
+/** کارتِ مرورِ یک سؤال در کارنامهٔ تحلیلی — وضعیت، گزینه‌ها، دام و پاسخِ تشریحی. */
+function ReviewCard({ q, i }) {
+  // correctIdx/pickedIdx از قبل در stats (از per_question پس از submit) حل شده‌اند
+  const correctIdx = q.correctIdx ?? -1
+  const selectedIdx = q.pickedIdx ?? -1
+  const status = !q.answered
+    ? { icon: <MinusCircle className="h-4 w-4" />, text: 'بدون پاسخ', cls: 'bg-slate-100 text-slate-600' }
+    : q.is_correct
+      ? { icon: <CheckCircle2 className="h-4 w-4" />, text: 'پاسخ درست', cls: 'bg-emerald-50 text-emerald-800' }
+      : { icon: <XCircle className="h-4 w-4" />, text: 'پاسخ نادرست', cls: 'bg-rose-50 text-rose-800' }
+
+  return (
+    <div className="rounded-3xl border border-slate-200 bg-white p-4">
+      {/* سرِ کارت: شماره + نشانِ وضعیت + انتخابِ دانش‌آموز */}
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-slate-800 text-[10.5px] font-black text-white">
+          {toFarsiNumber(i + 1)}
+        </span>
+        <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[9.5px] font-black ${status.cls}`}>
+          {status.icon}
+          {status.text}
+        </span>
+        {q.answered && Number.isInteger(selectedIdx) && (
+          <span className="rounded-full bg-slate-100 px-2.5 py-1 text-[9.5px] font-black text-slate-600">
+            انتخاب شما: گزینهٔ {toFarsiNumber(selectedIdx + 1)}
+          </span>
+        )}
+        {!q.is_correct && q.trap && (
+          <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-1 text-[9.5px] font-black text-amber-800 ring-1 ring-amber-200">
+            <AlertTriangle className="h-3 w-3" /> دام مفهومی
+          </span>
+        )}
+      </div>
+
+      {/* صورتِ سؤال */}
+      <div className="mt-2.5 text-[13px] font-black leading-7 text-slate-800">
+        <MathText content={q.text} />
+      </div>
+
+      {/* گزینه‌ها با نشانِ «انتخاب شما» و تیکِ پاسخِ صحیح */}
+      <div className="mt-3 grid gap-1.5">
+        {(q.options ?? []).map((opt, oi) => {
+          const isCorrect = oi === correctIdx
+          const isPicked = Boolean(q.answered) && oi === selectedIdx
+          return (
+            <div
+              key={oi}
+              className={`flex items-center gap-2.5 rounded-2xl border px-3 py-2.5 text-[12px] font-bold ${
+                isCorrect
+                  ? 'border-emerald-300 bg-emerald-50/80 text-emerald-900'
+                  : isPicked
+                    ? 'border-rose-300 bg-rose-50/80 text-rose-900'
+                    : 'border-slate-200 bg-white text-slate-600'
+              }`}
+            >
+              <span
+                className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[9.5px] font-black ${
+                  isCorrect ? 'bg-emerald-600 text-white' : isPicked ? 'bg-rose-500 text-white' : 'bg-slate-100 text-slate-500'
+                }`}
+              >
+                {toFarsiNumber(oi + 1)}
+              </span>
+              <MathText content={opt} className="min-w-0 flex-1" />
+              {isPicked && (
+                <span
+                  className={`shrink-0 rounded-full px-2 py-0.5 text-[8.5px] font-black text-white ${
+                    isCorrect ? 'bg-emerald-600' : 'bg-rose-500'
+                  }`}
+                >
+                  انتخاب شما
+                </span>
+              )}
+              {isCorrect && <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />}
+              {isPicked && !isCorrect && <XCircle className="h-4 w-4 shrink-0 text-rose-500" />}
+            </div>
+          )
+        })}
+      </div>
+
+      {/* تحلیلِ دام — فقط وقتی دانش‌آموز در دام افتاده باشد */}
+      {!q.is_correct && q.trap?.misconception_text && (
+        <div className="mt-3 rounded-2xl border border-amber-200 bg-amber-50/80 px-3.5 py-3">
+          <p className="text-[10.5px] font-black text-amber-900">⚠️ تحلیل دام مفهومی طراح</p>
+          <MathText content={q.trap.misconception_text} className="mt-1 text-[11.5px] leading-6 text-amber-900/90" />
+        </div>
+      )}
+
+      {/* پاسخ تشریحی */}
+      {String(q.explanation || '').trim() && (
+        <div className="math-content mt-2.5 rounded-2xl border border-violet-100 bg-violet-50/60 px-3.5 py-3">
+          <p className="text-[10.5px] font-black text-violet-900">💡 راه حل تشریحی</p>
+          <MathText content={q.explanation} className="mt-1 text-[11.5px] leading-6 text-slate-700" />
+        </div>
+      )}
+    </div>
+  )
+}
 
 /** آزمون تستیِ آنلاین — تایمر، ناوبریِ سؤال، بازبینی و ثبتِ نهایی. */
 export default function ExamPlayer() {
@@ -19,6 +131,8 @@ export default function ExamPlayer() {
   const [confirming, setConfirming] = useState(false)
   const [result, setResult] = useState(null)
   const [remaining, setRemaining] = useState(null)
+  const [reportOpen, setReportOpen] = useState(false)
+  const [printReport, setPrintReport] = useState(false)
   const submittedRef = useRef(false)
 
   useEffect(() => {
@@ -37,6 +151,34 @@ export default function ExamPlayer() {
   const total = questions.length
   const answeredCount = Object.keys(answers).length
   const current = total ? questions[index] : null
+
+  // کارنامهٔ تحلیلی — آمارها، درصد با نمرهٔ منفی و ترازِ مفهومی از پاسخِ submit
+  const stats = useMemo(() => {
+    if (!result) return null
+    // کلید و انتخابِ دانش‌آموز فقط پس از submit (از پاسخِ سرور) در کارنامه خوانده می‌شود
+    const perQ = (result.per_question ?? []).map((q) => ({
+      ...q,
+      correctIdx: q.correct_option_index ?? null,
+      pickedIdx: q.selected_option ?? null,
+    }))
+    const totalQ = result.total_questions || perQ.length || total
+    const correct = perQ.filter((q) => q.answered && q.is_correct).length
+    const wrong = perQ.filter((q) => q.answered && !q.is_correct).length
+    const blank = perQ.filter((q) => !q.answered).length
+    const traps = (result.detected_misconceptions ?? []).length
+    // نمرهٔ منفی استاندارد: هر ۳ پاسخ نادرست یک پاسخ درست را می‌سوزاند
+    const burned = Math.min(Math.floor(wrong / 3), correct)
+    const percent = totalQ ? Math.max(0, Math.round(((correct - burned) / totalQ) * 100)) : 0
+    const tier =
+      percent >= 80
+        ? { label: 'قوی', cls: 'bg-emerald-50 text-emerald-800 ring-emerald-200' }
+        : percent >= 60
+          ? { label: 'خوب', cls: 'bg-sky-50 text-sky-800 ring-sky-200' }
+          : percent >= 40
+            ? { label: 'متوسط', cls: 'bg-amber-50 text-amber-800 ring-amber-200' }
+            : { label: 'نیازمند تمرین', cls: 'bg-rose-50 text-rose-800 ring-rose-200' }
+    return { perQ, correct, wrong, blank, traps, burned, percent, tier }
+  }, [result, total])
 
   const submit = useCallback(async () => {
     if (submittedRef.current) return
@@ -71,6 +213,27 @@ export default function ExamPlayer() {
     return () => clearInterval(timer)
   }, [exam?.duration_minutes, result, submit])
 
+  // چاپِ کارنامه: مانتِ برگه در portal → آماده‌شدنِ فونت‌ها → window.print()
+  // (همان سازوکارِ ExamBuilder؛ با afterprint برگه از DOM برداشته می‌شود)
+  useEffect(() => {
+    if (!printReport) return undefined
+    let cancelled = false
+    const openPrint = () => {
+      if (!cancelled) window.print()
+    }
+    const timer = window.setTimeout(() => {
+      if (document.fonts?.ready) document.fonts.ready.then(openPrint, openPrint)
+      else openPrint()
+    }, 80)
+    const handleAfterPrint = () => setPrintReport(false)
+    window.addEventListener('afterprint', handleAfterPrint)
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+      window.removeEventListener('afterprint', handleAfterPrint)
+    }
+  }, [printReport])
+
   const mmss = (seconds) => {
     if (seconds === null) return '—'
     const m = Math.floor(seconds / 60)
@@ -88,10 +251,16 @@ export default function ExamPlayer() {
   }
 
   if (error && !exam) {
+    const upcoming = error.includes('فعال خواهد شد')
+    const closed = error.includes('به پایان رسیده')
     return (
       <div className="card mx-auto max-w-lg p-8 text-center">
-        <AlertTriangle className="mx-auto h-9 w-9 text-amber-500" />
-        <p className="mt-2 text-[12px] font-bold text-amber-900">{error}</p>
+        {upcoming || closed ? (
+          <Clock3 className={`mx-auto h-10 w-10 ${closed ? 'text-rose-500' : 'text-emerald-600'}`} />
+        ) : (
+          <AlertTriangle className="mx-auto h-9 w-9 text-amber-500" />
+        )}
+        <p className="mt-2 text-[12px] font-bold leading-7 text-amber-900">{error}</p>
         <button onClick={() => navigate('/dashboard')} className="mt-4 rounded-2xl border border-emerald-200 px-5 py-2.5 text-[11px] font-black text-emerald-800">
           بازگشت به داشبورد
         </button>
@@ -99,33 +268,105 @@ export default function ExamPlayer() {
     )
   }
 
-  if (result) {
+  if (result && stats) {
+    const dateLabel = new Date().toLocaleDateString('fa-IR')
     return (
-      <div className="mx-auto max-w-xl space-y-4">
-        <section className="card p-6 text-center">
-          <CheckCircle2 className="mx-auto h-12 w-12 text-emerald-600" />
-          <h1 className="mt-3 text-[16px] font-black text-slate-800">پاسخ‌نامه ثبت شد</h1>
-          <p className="mt-1 text-[11px] font-medium text-slate-500">
-            نتیجه برای دبیرت ارسال شد. این نمره فقط عملکردِ تستی را نشان می‌دهد، نه عمقِ فهم.
-          </p>
-          <div className="mt-5 grid grid-cols-3 gap-2">
-            <div className="rounded-2xl bg-emerald-50 px-2 py-3">
-              <p className="text-[18px] font-black text-emerald-800">{toFarsiNumber(Math.round(result.score))}</p>
-              <p className="mt-0.5 text-[9px] font-bold text-emerald-700">نمره از ۱۰۰</p>
+      <div className="mx-auto max-w-3xl space-y-4">
+        {/* ── هدرِ کارنامه ── */}
+        <section className="card overflow-hidden p-0">
+          <div className="flex flex-wrap items-center justify-between gap-4 bg-gradient-to-l from-emerald-50/80 via-white to-white p-5">
+            <div className="min-w-0">
+              <p className="text-[10.5px] font-black text-emerald-700">کارنامهٔ تحلیلی آزمون</p>
+              <h1 className="mt-0.5 truncate text-[16px] font-black text-slate-800">{exam.title}</h1>
+              <p className="mt-0.5 text-[10.5px] font-medium text-slate-400">
+                {subjectFa(exam.subject)} <span className="text-slate-300">·</span> پایهٔ {toFarsiNumber(exam.grade ?? '—')}
+              </p>
+              <span className={`mt-2 inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[10px] font-black ring-1 ${stats.tier.cls}`}>
+                تراز مفهومی: {stats.tier.label}
+              </span>
             </div>
-            <div className="rounded-2xl bg-slate-50 px-2 py-3">
-              <p className="text-[18px] font-black text-slate-800">{toFarsiNumber(result.correct_count)}</p>
-              <p className="mt-0.5 text-[9px] font-bold text-slate-500">پاسخ درست</p>
-            </div>
-            <div className="rounded-2xl bg-amber-50 px-2 py-3">
-              <p className="text-[18px] font-black text-amber-800">{toFarsiNumber((result.detected_misconceptions ?? []).length)}</p>
-              <p className="mt-0.5 text-[9px] font-bold text-amber-700">دامِ مفهومی</p>
+            <div className="flex items-center gap-3">
+              <div className="rounded-2xl bg-emerald-700 px-5 py-3 text-center text-white shadow-lift">
+                <p className="text-[24px] font-black leading-7">{toFarsiNumber(Math.round(result.score))}</p>
+                <p className="mt-0.5 text-[9px] font-bold opacity-80">نمرهٔ تراز از ۱۰۰</p>
+              </div>
+              <div className="rounded-2xl bg-white px-5 py-3 text-center ring-1 ring-emerald-200">
+                <p className="text-[24px] font-black leading-7 text-emerald-800">{toFarsiNumber(stats.percent)}٪</p>
+                <p className="mt-0.5 text-[9px] font-bold text-slate-500">درصد عملکرد</p>
+              </div>
             </div>
           </div>
-          <button onClick={() => navigate('/dashboard')} className="mt-5 inline-flex items-center gap-1.5 rounded-2xl bg-emerald-700 px-5 py-2.5 text-[11px] font-black text-white hover:bg-emerald-800">
-            بازگشت به داشبورد <ArrowLeft className="h-4 w-4" />
-          </button>
+
+          {/* چهار کارت آماری */}
+          <div className="grid grid-cols-2 gap-2 border-t border-slate-100 p-4 sm:grid-cols-4">
+            <div className="rounded-2xl bg-emerald-50 px-3 py-3 text-center">
+              <CheckCircle2 className="mx-auto h-4 w-4 text-emerald-600" />
+              <p className="mt-1 text-[18px] font-black text-emerald-800">{toFarsiNumber(stats.correct)}</p>
+              <p className="mt-0.5 text-[9px] font-bold text-emerald-700">پاسخ‌های درست</p>
+            </div>
+            <div className="rounded-2xl bg-rose-50 px-3 py-3 text-center">
+              <XCircle className="mx-auto h-4 w-4 text-rose-500" />
+              <p className="mt-1 text-[18px] font-black text-rose-800">{toFarsiNumber(stats.wrong)}</p>
+              <p className="mt-0.5 text-[9px] font-bold text-rose-700">پاسخ‌های نادرست</p>
+            </div>
+            <div className="rounded-2xl bg-slate-100 px-3 py-3 text-center">
+              <MinusCircle className="mx-auto h-4 w-4 text-slate-400" />
+              <p className="mt-1 text-[18px] font-black text-slate-700">{toFarsiNumber(stats.blank)}</p>
+              <p className="mt-0.5 text-[9px] font-bold text-slate-500">بدون پاسخ</p>
+            </div>
+            <div className="rounded-2xl bg-amber-50 px-3 py-3 text-center">
+              <AlertTriangle className="mx-auto h-4 w-4 text-amber-500" />
+              <p className="mt-1 text-[18px] font-black text-amber-800">{toFarsiNumber(stats.traps)}</p>
+              <p className="mt-0.5 text-[9px] font-bold text-amber-700">دام‌های مفهومی</p>
+            </div>
+          </div>
+
+          {stats.burned > 0 && (
+            <p className="border-t border-slate-100 px-4 py-2.5 text-[10px] font-bold text-slate-500">
+              درصد عملکرد با نمرهٔ منفی محاسبه شده است: هر ۳ پاسخ نادرست یک پاسخ درست را می‌سوزاند
+              ({toFarsiNumber(stats.burned)} پاسخ درستِ شما سوخت).
+            </p>
+          )}
+          <p className="border-t border-slate-100 bg-slate-50/60 px-4 py-2.5 text-[10px] font-medium leading-5 text-slate-500">
+            نتیجه برای دبیرت ارسال شد. این کارنامه فقط عملکردِ تستی را نشان می‌دهد، نه عمقِ فهم.
+          </p>
         </section>
+
+        {/* ── مرور و تحلیلِ سوال‌به‌سوال ── */}
+        {stats.perQ.length > 0 && (
+          <section className="card p-5">
+            <h2 className="text-[14px] font-black text-slate-800">کالبدشکافی سؤالات و پاسخ تشریحی</h2>
+            <p className="mt-1 text-[10.5px] font-medium text-slate-400">
+              مرورِ مویرگیِ تک‌تک سؤال‌ها: انتخابِ شما، پاسخِ صحیح، دام‌های طراح و راه حلِ تشریحی
+            </p>
+            <div className="mt-4 space-y-3">
+              {stats.perQ.map((q, i) => (
+                <ReviewCard key={q.question_id ?? i} q={q} i={i} />
+              ))}
+            </div>
+          </section>
+        )}
+
+        {/* ── دکمه‌های ناوبری ── */}
+        <div className="flex flex-wrap gap-2">
+          <button
+            onClick={() => navigate('/dashboard')}
+            className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-2xl border border-emerald-200 bg-white px-5 py-2.5 text-[11px] font-black text-emerald-800 hover:bg-emerald-50"
+          >
+            بازگشت به پیشخوان <ArrowLeft className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setPrintReport(true)}
+            className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-2xl bg-emerald-700 px-5 py-2.5 text-[11px] font-black text-white hover:bg-emerald-800"
+          >
+            <Printer className="h-4 w-4" /> چاپ کارنامه و پاسخ‌نامه تشریحی (PDF)
+          </button>
+        </div>
+
+        {/* برگهٔ چاپی — در portal به body مانت می‌شود تا قاعدهٔ print.css کار کند */}
+        {printReport &&
+          createPortal(<PrintExamResult exam={exam} result={result} stats={stats} dateLabel={dateLabel} />, document.body)}
       </div>
     )
   }
@@ -153,9 +394,22 @@ export default function ExamPlayer() {
 
       <div className="card p-5">
         <div className="flex items-center justify-between">
-          <p className="text-[10.5px] font-black text-slate-400">
-            سؤال {toFarsiNumber(index + 1)} از {toFarsiNumber(total)}
-          </p>
+          <div className="flex items-center gap-2">
+            <p className="text-[10.5px] font-black text-slate-400">
+              سؤال {toFarsiNumber(index + 1)} از {toFarsiNumber(total)}
+            </p>
+            {current && (
+              <button
+                type="button"
+                onClick={() => setReportOpen(true)}
+                className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-2 py-1 text-[9.5px] font-bold text-slate-500 transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700"
+                title="گزارش اشکال این سؤال"
+              >
+                <Flag className="h-3 w-3" />
+                گزارش اشکال
+              </button>
+            )}
+          </div>
           <div className="h-1.5 w-32 overflow-hidden rounded-full bg-slate-100">
             <div className="h-full rounded-full bg-emerald-600 transition-all" style={{ width: `${total ? ((index + 1) / total) * 100 : 0}%` }} />
           </div>
@@ -289,6 +543,14 @@ export default function ExamPlayer() {
           </div>
         </div>
       )}
+
+      <ReportQuestionModal
+        open={reportOpen}
+        onClose={() => setReportOpen(false)}
+        questionId={current ? `quiz:${examId}:${current.id}` : `quiz:${examId}`}
+        questionContext={current ? String(current.text || '') : ''}
+        order={current ? index + 1 : null}
+      />
     </div>
   )
 }

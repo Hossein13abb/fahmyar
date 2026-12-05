@@ -67,6 +67,8 @@ def _ensure_columns() -> None:
         "assessment_sessions": {
             "cognitive_payload": "JSON",
             "cognitive_report": "JSON",
+            # فاز ۵۳ — مدرسهٔ سشنِ فهم‌سنجی برای آمارِ سوپرادمین
+            "school_id": "VARCHAR(36)",
         },
         # فاز ۴۳ — تکلیفِ مبتنی بر قالبِ مشترکِ معلم. جدولِ تازه را
         # create_all می‌سازد، ولی ستون‌های افزوده به جدولِ موجود باید
@@ -75,6 +77,29 @@ def _ensure_columns() -> None:
             "teacher_diagnostic_id": "VARCHAR(36)",
             "score": "FLOAT",
             "tier": "VARCHAR(40)",
+        },
+        # فاز ۴۶ — عضویتِ سازمانیِ کاربر. جدول‌های schools/classrooms را
+        # create_all می‌سازد، ولی ستون‌های افزوده به users باید ALTER شوند.
+        "users": {
+            "school_id": "VARCHAR(36)",
+            "classroom_id": "VARCHAR(36)",
+            # فاز ۴۸ — درسِ تخصصیِ دبیر در ثبت‌نام
+            "subject": "VARCHAR(64)",
+        },
+        # کالیبراسیونِ ریزمفاهیم — نقاطِ کانونی و خطوطِ قرمزِ هر مفهوم.
+        "concepts": {
+            "focus_points": "JSON",
+            "guardrails": "JSON",
+        },
+        # زمان‌بندیِ آزمونِ آنلاین — بازهٔ انتشار و مهلتِ شرکت.
+        "exams": {
+            "starts_at": "DATETIME",
+            "ends_at": "DATETIME",
+        },
+        # فاز سوپرادمین — انتسابِ لاگِ مصرفِ هوش مصنوعی به کاربر/مدرسه
+        "ai_usage_logs": {
+            "user_id": "INTEGER",
+            "school_id": "VARCHAR(36)",
         },
     }
     inspector = inspect(engine)
@@ -92,7 +117,17 @@ def _ensure_columns() -> None:
 
 def init_db() -> None:
     """ایجاد جدول‌ها (در صورت نبود). مدل‌ها ابتدا ایمپورت می‌شوند تا رجیستر شوند."""
-    from models import concept, question, user, ai_log, assignment, exam  # noqa: F401
+    from models import (  # noqa: F401
+        ai_log,
+        assignment,
+        concept,
+        exam,
+        question,
+        question_bank,
+        school,
+        support,
+        user,
+    )
 
     Base.metadata.create_all(bind=engine)
     _ensure_columns()

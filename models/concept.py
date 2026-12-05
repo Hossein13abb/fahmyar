@@ -24,6 +24,12 @@ class Concept(Base):
     # فهرست رفتارهای هدف — از میان: recall, explain, convert_representation,
     # identify_conditions, predict, solve, apply_novel, identify_error, connect
     target_behaviors = Column(JSON, default=list)
+    # کالیبراسیونِ ریزمفهوم — نقاطِ کانونیِ سنجش (۲ تا ۴ مورد).
+    # سؤال‌ساز باید ۱۰ گامِ فهم‌سنجی را دقیقاً حول همین نقاط بچرخاند.
+    focus_points = Column(JSON, default=list)
+    # خطوطِ قرمز و اصطلاحاتِ ممنوعهٔ همین مفهوم — اصطلاحاتِ دانشگاهی/المپیادی
+    # یا خارج از کتابِ ۱۴۰۵ که هوش مصنوعی نباید در سؤال یا تحلیل بیاورد.
+    guardrails = Column(JSON, default=list)
 
     def __repr__(self) -> str:  # pragma: no cover - دیباگ
         return f"<Concept {self.subject}/{self.topic}>"

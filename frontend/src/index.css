@@ -63,21 +63,110 @@ body {
   @apply inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-bold;
 }
 
-/* چاپ گزارش: فقط گزارش */
+/* ── فاز ۵۱: چاپ رسمیِ A4 کارنامه ────────────────────────────────────────
+   هدف: همان صفحه‌ای که روی نمایشگر دیده می‌شود، روی کاغذ A4 یک کارنامهٔ
+   رسمیِ روشن و کم‌مصرف باشد؛ نه اسکرین‌شاتی از یک رابطِ تیره. */
+@page {
+  size: A4 portrait;
+  margin: 10mm;
+}
+
 @media print {
-  body {
+  html,
+  body,
+  #root {
     background: #ffffff !important;
+    color: #0f172a !important;
+    height: auto !important;
   }
+
+  /* رنگ‌ها و پس‌زمینه‌های برند باید دقیقاً چاپ شوند، نه با حذفِ مرورگر. */
+  * {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
   .no-print {
     display: none !important;
   }
-  .card {
-    box-shadow: none !important;
-    border: 1px solid #e5e7eb !important;
+
+  /* المان‌های برگهٔ رسمی هرگز وسطِ دو صفحه نصف نمی‌شوند. */
+  .print-break-inside-avoid {
     break-inside: avoid;
+    page-break-inside: avoid;
   }
+
+  /* هاله‌های تزئینی (blur) جوهر می‌خورند و بی‌فایده‌اند. */
+  [aria-hidden='true'].pointer-events-none {
+    display: none !important;
+  }
+
   main {
     padding: 0 !important;
+    max-width: none !important;
+    width: 100% !important;
+  }
+
+  /* هیچ بخش/کارت/امضایی نباید وسطِ دو صفحه نصف شود. */
+  .card,
+  section,
+  .report-block,
+  .sign-block,
+  table,
+  tr {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+    box-shadow: none !important;
+  }
+
+  /* سربرگِ تیرهٔ کارنامه روی کاغذ سفید و با متنِ تیره چاپ می‌شود. */
+  .print-hero {
+    background: #ffffff !important;
+    color: #0f172a !important;
+    border: 1.5px solid #0f172a !important;
+    border-radius: 6px !important;
+    box-shadow: none !important;
+    padding: 10mm 8mm !important;
+  }
+  .print-hero * {
+    color: #0f172a !important;
+    text-shadow: none !important;
+  }
+  .print-hero .chip,
+  .print-hero .print-hero-chip {
+    background: #f1f5f9 !important;
+    border: 1px solid #cbd5e1 !important;
+    backdrop-filter: none !important;
+  }
+
+  /* متن‌های کم‌رنگِ راهنما روی کاغذ محو نشوند. */
+  .text-slate-400,
+  .text-slate-500 {
+    color: #475569 !important;
+  }
+
+  .animate-fade-up {
+    animation: none !important;
+  }
+
+  /* شکلِ وکتوریِ سؤال — روی کاغذ فقط خطِ مشکیِ واضح؛ پس‌زمینهٔ لطیف و
+     سایه حذف می‌شود تا SVG با بیشترین کنتراست و بدونِ افتِ کیفیت چاپ شود. */
+  .figure-svg-box {
+    background: #ffffff !important;
+    border: 1px solid #0f172a !important;
+    box-shadow: none !important;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+  .figure-svg-box svg rect,
+  .figure-svg-box svg circle,
+  .figure-svg-box svg line,
+  .figure-svg-box svg polyline {
+    stroke: #000000 !important;
+  }
+  .figure-svg-box svg text {
+    fill: #000000 !important;
+    stroke: none !important;
   }
 }
 

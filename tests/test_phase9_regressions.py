@@ -380,7 +380,7 @@ def test_usage_entries_carry_model_task_time_and_tokens(monkeypatch):
 
     reset_usage_ledger()
     response = ma.AIResponse(
-        text="x", model_name="deepseek/deepseek-v4.1-flash-1017",
+        text="x", model_name="nvidia/nemotron-3-ultra-550b-a55b:free",
         token_count=1200, cost_usd=0.003, attempts=2,
         prompt_tokens=1000, completion_tokens=200, failed_cost_usd=0.0001,
     )
@@ -388,7 +388,7 @@ def test_usage_entries_carry_model_task_time_and_tokens(monkeypatch):
 
     summary = usage_summary()
     entry = summary["calls"][0]
-    assert entry["model"] == "deepseek/deepseek-v4.1-flash-1017"
+    assert entry["model"] == "nvidia/nemotron-3-ultra-550b-a55b:free"
     assert entry["task_type"] == "generate_test_booklet"
     assert entry["prompt_tokens"] == 1000
     assert entry["completion_tokens"] == 200
@@ -403,7 +403,7 @@ def test_no_hidden_fallback_to_a_free_model():
 
     class _Provider(ma.OpenRouterProvider):
         def __init__(self):
-            self.model_name = "deepseek/deepseek-v4.1-flash-1017"
+            self.model_name = "nvidia/nemotron-3-ultra-550b-a55b:free"
 
         def _post_chat_completion(self, prompt, temperature, model):
             calls.append(model)
@@ -421,10 +421,10 @@ def test_no_hidden_fallback_to_a_free_model():
     provider = _Provider()
     with pytest.raises(ma.AIProviderError):
         provider._generate_with_fallback(
-            "p", "generate_test_booklet", 0.7, model_override="deepseek/deepseek-v4.1-flash-1017"
+            "p", "generate_test_booklet", 0.7, model_override="nvidia/nemotron-3-ultra-550b-a55b:free"
         )
     # هیچ مدلِ دیگری امتحان نشد
-    assert set(calls) == {"deepseek/deepseek-v4.1-flash-1017"}
+    assert set(calls) == {"nvidia/nemotron-3-ultra-550b-a55b:free"}
     assert "free/a" not in calls
 
 
@@ -465,7 +465,7 @@ REAL_ANSWERS = {
 
 
 class _Resp:
-    model_name = "deepseek/deepseek-v4.1-flash-1017"
+    model_name = "nvidia/nemotron-3-ultra-550b-a55b:free"
     cost_usd = 0.0
     attempts = 1
     total_cost_usd = 0.002

@@ -67,8 +67,8 @@ def env(monkeypatch):
     TestingSession = sessionmaker(bind=engine, autocommit=False, autoflush=False)
 
     db = TestingSession()
-    teacher = User(username="t1", password_hash="x", role="teacher", full_name="معلم یک")
-    other_teacher = User(username="t2", password_hash="x", role="teacher", full_name="معلم دو")
+    teacher = User(username="t1", password_hash="x", role="teacher", full_name="معلم یک", subject="geometry")
+    other_teacher = User(username="t2", password_hash="x", role="teacher", full_name="معلم دو", subject="biology")
     s1 = User(username="s1", password_hash="x", role="student", grade=11, full_name="سارا")
     s2 = User(username="s2", password_hash="x", role="student", grade=11, full_name="امیر")
     s3 = User(username="s3", password_hash="x", role="student", grade=10, full_name="نیما")
@@ -320,3 +320,33 @@ def test_start_endpoint_builds_session_from_saved_payload(env):
 
     # دانش‌آموزِ دیگر نمی‌تواند
     assert c.post(f"/api/student/assigned-diagnostics/{assignment_id}/start", headers=h("s2")).status_code == 403
+
+
+# ─────────────── قفلِ درسِ تخصصی در تجویزِ فهم‌سنجی ───────────────
+
+def test_teacher_can_assign_diagnostic_for_authorized_subject(env):
+    """معلمِ هندسه برای درسِ تخصصیِ خودش (geometry) با موفقیت تجویز می‌کند."""
+    c, h = env["client"], env["headers"]
+    r = c.post(
+        "/api/teacher/diagnostics/generate-and-assign",
+        json=_gen_body(env, subject="geometry"),
+        headers=h("teacher"),
+    )
+    assert r.status_code == 201, r.text
+    assert r.json()["assignment_count"] == 2
+
+
+def test_teacher_cannot_assign_diagnostic_for_unauthorized_subject(env):
+    """معلمِ هندسه نمی‌تواند برای درسِ زیست‌شناسی (biology) فهم‌سنجی تجویز کند."""
+    c, h = env["client"], env["headers"]
+    r = c.post(
+        "/api/teacher/diagnostics/generate-and-assign",
+        json=_gen_body(env, subject="biology"),
+        headers=h("teacher"),
+    )
+    assert r.status_code == 403, r.text
+    assert "درس تخصصی" in r.json()["detail"]
+
+    db = env["TestingSession"]()
+    assert db.query(TeacherDiagnostic).count() == 0
+    db.close()

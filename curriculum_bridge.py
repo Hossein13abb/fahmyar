@@ -1,7 +1,7 @@
 """پلِ درختِ برنامهٔ درسی (فرانت) و بانکِ مفاهیم (بک‌اند).
 
 ── مسئله ──
-فرانت حالا درختِ کاملِ کتاب‌های دبیرستان را دارد (۲۶۳ مفهوم). ولی بانکِ
+فرانت حالا درختِ کاملِ کتاب‌های دبیرستان را دارد (۴۳۲ مفهوم). ولی بانکِ
 مفاهیمِ دیتابیس فقط ۱۶ ردیف است و ``/api/assess/start`` فقط ``concept_id``
 عددی می‌پذیرد. اگر دانش‌آموز مفهومی مثل «قضیه کار و انرژی جنبشی» انتخاب کند
 که در بانک نیست، آزمون شروع نمی‌شود — یعنی درختِ کامل بی‌فایده است.
@@ -173,27 +173,54 @@ def _slug(text: str) -> str:
     return "".join(ch if ch.isalnum() else "-" for ch in text).strip("-")[:80] or "concept"
 
 
+def _str_list(value: Any) -> list[str]:
+    """ورودیِ نامطمئن (رشته/لیست/None) را به فهرستِ تمیزِ بدونِ تکرار تبدیل می‌کند."""
+    if isinstance(value, str):
+        value = [value]
+    if not isinstance(value, (list, tuple)):
+        return []
+    out: list[str] = []
+    for item in value:
+        text = str(item or "").strip()
+        if text and text not in out:
+            out.append(text)
+    return out
+
+
 def _propositions_from(curriculum: dict[str, Any]) -> list[str]:
     """گزاره‌های اصلی از روی عنوان‌های رسمیِ فصل و مفهوم.
 
     این «دادهٔ ساختگی» نیست: هر گزاره دقیقاً همان چیزی است که عنوانِ کتاب
     می‌گوید، و هدفش لنگر انداختنِ سؤال‌ساز به مفهومِ درست است، نه ادعای
-    محتوای آموزشیِ تازه.
+    محتوای آموزشیِ تازه. اگر فرانت‌اند کالیبراسیونِ ``focusPoints`` را بفرستد،
+    همان نقاطِ کانونی در صدرِ گزاره‌ها می‌نشینند.
     """
     concept_title = str(curriculum.get("conceptTitle") or "").strip()
     chapter_title = str(curriculum.get("chapterTitle") or "").strip()
     subject_title = str(curriculum.get("subjectTitle") or "").strip()
-    props: list[str] = []
-    if concept_title:
+    props: list[str] = list(_str_list(curriculum.get("focusPoints"))[:4])
+    if concept_title and concept_title not in props:
         props.append(concept_title)
     if chapter_title:
         # «فصل ۲: کار، انرژی و توان» → «کار، انرژی و توان»
         clean = chapter_title.split(":", 1)[-1].strip()
-        if clean and clean != concept_title:
+        if clean and clean != concept_title and clean not in props:
             props.append(f"{concept_title} در بسترِ «{clean}»" if concept_title else clean)
     if subject_title and subject_title not in " ".join(props):
         props.append(f"جایگاهِ این مفهوم در کتابِ {subject_title}")
-    return props[:4]
+    return props[:6]
+
+
+def _apply_calibration(concept: Concept, focus_points: list[str], guardrails: list[str]) -> bool:
+    """کالیبراسیونِ تازه را روی ردیفِ موجود می‌نشاند. True یعنی تغییری داده شد."""
+    changed = False
+    if focus_points and list(concept.focus_points or []) != focus_points:
+        concept.focus_points = focus_points
+        changed = True
+    if guardrails and list(concept.guardrails or []) != guardrails:
+        concept.guardrails = guardrails
+        changed = True
+    return changed
 
 
 def resolve_concept(
@@ -232,6 +259,8 @@ def resolve_concept(
         grade = 10
     chapter_title = str(curriculum.get("chapterTitle") or "").strip()
     subject_title = str(curriculum.get("subjectTitle") or "").strip()
+    focus_points = _str_list(curriculum.get("focusPoints"))[:4]
+    guardrails = _str_list(curriculum.get("guardrails"))
 
     # ۲. تطبیقِ موجود — با کلیدِ درخت یا با عنوان
     #
@@ -257,6 +286,11 @@ def resolve_concept(
             .first()
         )
     if existing is not None:
+        # کالیبراسیونِ تازه (focus_points/guardrails) را روی ردیفِ موجود هم می‌نشانیم
+        # تا آزمون‌های بعدی از همان مرزهای به‌روز استفاده کنند.
+        if _apply_calibration(existing, focus_points, guardrails):
+            db.commit()
+            db.refresh(existing)
         return existing
 
     # ۳. ساختِ ردیفِ تازه از درخت
@@ -277,6 +311,8 @@ def resolve_concept(
         # بر اساسِ متنِ کتاب پیشنهاد بدهد.
         common_misconceptions=[],
         target_behaviors=["explain", "apply_novel", "identify_error"],
+        focus_points=focus_points,
+        guardrails=guardrails,
     )
     db.add(concept)
     db.commit()

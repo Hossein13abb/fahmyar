@@ -23,10 +23,15 @@ def test_remedial_is_split_into_island_and_rebuild():
     assert "COMPREHENSION_ORDER = ['stable', 'growing', 'island', 'remedial', 'insufficient']" in SRC
 
 
-def test_three_main_tabs_plus_builder():
-    for key in ("overview", "students", "assignments", "builder"):
+def test_main_tabs_plus_builder():
+    # تب‌های فعلی داشبورد؛ تبِ قدیمیِ «overview» در «cognitive» ادغام شده
+    # (alias سازگاری در خواندنِ activeTab نگه داشته شده است).
+    # تبِ مستقلِ «بانک سوالات» حذف شده و در فرآیندِ تجویز فهم‌سنجی ادغام شده است.
+    for key in ("students", "cognitive", "assignments", "exams", "builder"):
         assert f"key: '{key}'" in SRC
-    assert "وضعیت ادراک مفهومی و نتایج اخیر" in SRC
+    assert "key: 'questionBank'" not in SRC
+    assert "بانک سوالات و آرشیو مفاهیم" not in SRC
+    assert "کالبدشکافی و رادار شناختی کلاس" in SRC
     assert "/staff/report/${row.student.id}/${row.last_session_id}" in SRC
 
 

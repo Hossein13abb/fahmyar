@@ -8,7 +8,7 @@
 پنج قانون:
 
 1. **تضادِ نقاب و شهود** (۲ در برابر ۵): تست را درست زد، ولی وقتی کلماتِ
-   تخصصی را گرفتیم حرفِ خودش را نقض کرد ⇒ توهمِ دانایی.
+   تخصصی را گرفتیم حرفِ خودش را نقض کرد ⇒ فاصلهٔ میانِ تست و استدلال.
 2. **نقضِ کلماتِ ممنوعه** (۵): با کد و با مدل هر دو بررسی می‌شود.
 3. **ضدِ بلوف** (۱): قلمبه‌سلمبه‌گویی به‌جای اشاره به علتِ ریشه‌ای.
 4. **حاکمیتِ عیب‌یابی** (۳ و ۴): اگر این دو درست بود، حکمِ «نفهمیده» نادرست است.
@@ -61,7 +61,7 @@ _EXAM_PROMPT = r"""شما «کارآگاهِ علوم شناختیِ فهم‌ی
   اگر دانش‌آموز در تستِ مرحله ۲ گزینهٔ درست را زد، اما در مرحله ۵ وقتی
   کلماتِ تخصصی را از او گرفتیم به شهودِ غلطِ اولیه‌اش برگشت و حرفِ خودش را
   نقض کرد (مثلاً در تست گفت حجم مهم نیست، در مرحله ۵ گفت چون حجم بیشتره)
-  ⇒ یافتهٔ CONTRADICTION با عنوانی دربارهٔ «توهمِ دانایی».
+  ⇒ یافتهٔ CONTRADICTION با عنوانی دربارهٔ فاصلهٔ تست و استدلال.
 
 قانون ۱.۵ — معلمِ تناقض (`tutor_resolution`) — برای هر یافتهٔ CONTRADICTION اجباری:
   تناقض را که پیدا کردی، فقط گزارش نکن؛ **حلش کن**. برای همان یافته دو
@@ -188,7 +188,7 @@ _EXAM_PROMPT = r"""شما «کارآگاهِ علوم شناختیِ فهم‌ی
      * زرد: «شهودگرِ تیزبین با لغزش کلامی»، «استدلال‌گرِ پیشرو»، «طراحِ ایده‌پرداز»
      * نارنجی: «تفکرِ جزیره‌ای»، «محاسبه‌گرِ بدون قطب‌نما»، «فرمول‌دانِ دورافتاده از پدیده»
      * قرمز: «معمار در جستجوی خشت‌های اول»، «کاوشگر در آغازِ بازسازی»
-   - مطلقاً از الفاظ توهین‌آمیز مثل «توهم دانایی» استفاده نکن.
+   - مطلقاً از برچسب‌های تحقیرآمیز استفاده نکن؛ به‌جای آن زبانِ رشد، تلاش و مسیرِ یادگیری به کار ببر.
 ۳. فیلد ``archetype_subtitle``:
    یک جمله کوتاه و جذاب که رفتار فکری این تیپ را خلاصه می‌کند (مثلاً برای تفکر جزیره‌ای: «فرمول‌ها را خوب بلدی، اما آن‌ها را به صورت جزایری جدا از هم می‌بینی.»).
 
@@ -198,7 +198,7 @@ _EXAM_PROMPT = r"""شما «کارآگاهِ علوم شناختیِ فهم‌ی
 {
   "needs_clarification": false,
   "clarification_data": {"contradicting_questions": [1, 2], "mirror_prompt": "..."},
-  "tier": "emerald | yellow | orange | red",
+  "tier": "emerald | indigo | amber | rose",
   "archetype_title": "عنوانِ استعاریِ ۲ تا ۴ کلمه‌ایِ پویا",
   "archetype_subtitle": "یک جملهٔ کوتاه و جذاب دربارهٔ رفتارِ فکریِ این تیپ",
   "mastery_status": "MASTERED | ILLUSION_OF_COMPETENCE | JARGON_DEPENDENT | PARTIAL_FRAGMENTED | UNSTRUCTURED",
@@ -647,7 +647,7 @@ def collect_signals(
             else int(picked) == int(correct)
         )
     mcq_answered = {o: v for o, v in mcq_results.items() if v is not None}
-    # «mcq_correct» = هر دو تست درست (شرطِ لازمِ قانونِ توهمِ دانایی)
+    # «mcq_correct» = هر دو تست درست (شرطِ لازمِ قانونِ فاصلهٔ تست و استدلال)
     mcq_correct = bool(mcq_answered) and all(mcq_answered.values())
     mcq_any_correct = any(v for v in mcq_answered.values())
 
@@ -1025,11 +1025,11 @@ def derive_status(
     if core_ok:
         return "MASTERED", None
 
-    # ۳) «توهمِ دانایی» یعنی: تست را **درست** زده، اما در مرحلهٔ شهودی/تحلیلی
+    # ۳) «فاصلهٔ تست و استدلال» یعنی: تست را **درست** زده، اما در مرحلهٔ شهودی/تحلیلی
     #    (۳ یا ۴ یا ۵) لغزیده. اگر خودِ تست غلط باشد، مهارتِ فرمولی هم نیست؛
     #    آن‌جا حکمِ PARTIAL_FRAGMENTED صادق‌تر است.
     # «فرمول‌محور ولی فهمیده»: اگر فقط مرحلهٔ ۵ (بیان) لنگ زده و مرحلهٔ ۳
-    # درست است، این توهمِ دانایی نیست — PARTIAL_FRAGMENTED با لحنِ محترمانه.
+    # درست است، این وضعیت نیست — PARTIAL_FRAGMENTED با لحنِ محترمانه.
     if (
         q3 == STAGE_STATUS_CORRECT
         and q4 in (STAGE_STATUS_CORRECT, STAGE_STATUS_HALF)
@@ -1040,7 +1040,7 @@ def derive_status(
             "بیرون آمدن از پشتِ فرمول و توضیحِ ساده با زبانِ خودت است."
         )
 
-    # «توهمِ دانایی» سخت‌گیرانه: تست‌ها را درست زده، اما در مرحلهٔ ۳ یا ۴
+    # قانونِ سخت‌گیرانه: تست‌ها را درست زده، اما در مرحلهٔ ۳ یا ۴
     # استدلالِ غلط/ضدعلمی داده. ضعفِ صرفِ بیان (مرحلهٔ ۵) کافی نیست.
     if (
         signals.get("mcq_correct")
@@ -1279,6 +1279,28 @@ _VALID_STATUS = {
     "PARTIAL_FRAGMENTED",
     "UNSTRUCTURED",
 }
+#: نگاشتِ وضعیتِ شناختی → سطح، فقط برای وقتی هیچ رکوردِ سؤالی در دست نیست.
+_STATUS_TO_TIER = {
+    "MASTERED": "emerald",
+    "ILLUSION_OF_COMPETENCE": "indigo",
+    "JARGON_DEPENDENT": "amber",
+    "PARTIAL_FRAGMENTED": "amber",
+    "UNSTRUCTURED": "rose",
+}
+
+#: عنوان و توضیحِ رشد‌محورِ هر سطح — دقیقاً هم‌راستا با درصدِ کارنامه.
+TIER_TITLES = {
+    "emerald": "تسلط مفهومی عمیق",
+    "indigo": "درک مفهومی خوب و رو به رشد",
+    "amber": "نیازمند تقویت و بازآموزی",
+    "rose": "دارای چالش‌های پایه‌ای",
+}
+TIER_SUBTITLES = {
+    "emerald": "مفهوم را درونی کرده‌ای و می‌توانی آن را در موقعیت‌های تازه به کار ببری.",
+    "indigo": "پایهٔ فهمت محکم است؛ با چند تمرینِ هدفمند، تسلطت کامل می‌شود.",
+    "amber": "بخش‌هایی از مفهوم را گرفته‌ای؛ یک بازآموزیِ کوتاه، مسیر را روشن می‌کند.",
+    "rose": "از نقطهٔ شروع هم می‌توان قدرتمند ساخت؛ قدم‌به‌قدم پایه‌ها را می‌سازیم.",
+}
 _VALID_FINDING_TYPES = {
     "CONTRADICTION",
     "SYNERGY",
@@ -1371,7 +1393,7 @@ _STATUS_PERSONA = {
     # عنوانِ «تلهٔ فرمول و شهود» فقط وقتی مجاز است که تناقضی واقعاً ثبت شده
     # باشد. اگر باکسِ «شکارِ تناقض» بگوید «تناقضی یافت نشد»، این عنوان
     # دروغ است و کارنامه با خودش نمی‌خواند (بندِ ۳).
-    "ILLUSION_OF_COMPETENCE": "در تست درست زدی، در استدلال جا ماندی",
+    "ILLUSION_OF_COMPETENCE": "در تست موفق بودی — استدلالت با تمرین کامل می‌شود",
     "JARGON_DEPENDENT": "زبانِ کتاب را داری، تصویرِ ذهنی‌اش را نه",
     # فاز ۳۰: «زنجیره» هم واژهٔ ساختاری است؛ با «تصویر» جایگزین شد تا
     # عنوان به‌تنهایی و بدونِ پیش‌زمینه معنا بدهد.
@@ -1380,7 +1402,7 @@ _STATUS_PERSONA = {
 }
 
 #: عنوانِ جایگزین برای وقتی شواهدِ واقعی تناقض را نشان می‌دهند.
-_ILLUSION_TITLE_WITH_CONTRADICTION = "تست را درست زدی، ولی حرفت با خودش نمی‌خواند"
+_ILLUSION_TITLE_WITH_CONTRADICTION = "تست را درست زدی؛ حالا استدلال را هم‌سو کنیم"
 
 
 def _apply_supremacy(status: str, findings: list[dict[str, str]], strong: bool) -> tuple[str, list[dict[str, str]], Optional[str]]:
@@ -2086,32 +2108,57 @@ async def analyze_stage_chain(
             "همان پدیده را برای یک بچهٔ ۱۰ ساله، بدونِ هیچ اصطلاحِ تخصصی، بازگو کن."
         ]
 
-    # ── تیپ شناختی پویا و ۴ سطحِ تشخیصی ──
-    _VALID_TIERS = {"emerald", "yellow", "orange", "red"}
-    _STATUS_TO_TIER = {
-        "MASTERED": "emerald",
-        "JARGON_DEPENDENT": "yellow",
-        "PARTIAL_FRAGMENTED": "orange",
-        "ILLUSION_OF_COMPETENCE": "orange",
-        "UNSTRUCTURED": "red",
+    # ── امتیازِ منصفانه و ۴ سطحِ تشخیصی بر پایهٔ امتیاز (فاز ۴۹) ──
+    # وزن‌ها: درست ۱.۰، نیمه‌درست ۰.۵، نادرست و شواهدِ ناکافی ۰.۰.
+    # درصدِ نهایی = (امتیازِ کسب‌شده / تعدادِ کلِ سؤال‌ها) × ۱۰۰.
+    _STATUS_POINTS = {
+        STAGE_STATUS_CORRECT: 1.0,
+        STAGE_STATUS_HALF: 0.5,
+        STAGE_STATUS_WRONG: 0.0,
+        STAGE_STATUS_INSUFFICIENT: 0.0,
     }
-    raw_tier = str(data.get("tier") or "").strip().lower()
-    tier = raw_tier if raw_tier in _VALID_TIERS else _STATUS_TO_TIER.get(status, "yellow")
-
-    # قانونِ Zero-Incorrect: اگر دانش‌آموز هیچ پاسخِ غلطی ندارد، هرگز نباید
-    # نارنجی یا قرمز بگیرد.
-    wrong_count = sum(
-        1 for pq in per_question
-        if str(pq.get("verdict") or "").strip().upper() == "WRONG"
+    earned_points = 0.0
+    for pq in per_question:
+        earned_points += _STATUS_POINTS.get(
+            str(pq.get("status") or "").strip().upper(), 0.0
+        )
+    total_questions = len(per_question) or TOTAL_QUESTIONS
+    score_percent = (
+        round((earned_points / total_questions) * 100, 1) if total_questions else 0.0
     )
-    if wrong_count == 0 and tier in ("orange", "red"):
-        tier = "yellow"
+    wrong_count = sum(
+        1
+        for pq in per_question
+        if str(pq.get("status") or "").strip().upper() == STAGE_STATUS_WRONG
+    )
+
+    # سطح‌ها فقط از روی امتیاز تعیین می‌شوند تا هرگز با عددِ کارنامه ناسازگار نباشند.
+    if per_question:
+        if score_percent >= 75:
+            tier = "emerald"
+        elif score_percent >= 50:
+            tier = "indigo"
+        elif score_percent >= 30:
+            tier = "amber"
+        else:
+            tier = "rose"
+    else:
+        # بدونِ شاهدِ سؤالی، فقط نگاشتِ وضعیت به سطح (هرگز قرمزِ بی‌دلیل).
+        tier = _STATUS_TO_TIER.get(status, "amber")
+
+    # قانونِ Zero-Incorrect: اگر دانش‌آموز هیچ پاسخِ نادرستی ندارد، هرگز
+    # سطحِ قرمز نمی‌گیرد — حتی اگر بیشترِ پاسخ‌ها «شواهدِ ناکافی» باشد.
+    if wrong_count == 0 and tier == "rose":
+        tier = "amber"
 
     raw_archetype = str(data.get("archetype_title") or "").strip().strip("«»\"' ")
-    archetype_title = raw_archetype or persona_title
+    archetype_title = raw_archetype or TIER_TITLES.get(tier) or persona_title
     if raw_archetype and raw_archetype != persona_title and not raw_persona:
         persona_title = raw_archetype
-    archetype_subtitle = str(data.get("archetype_subtitle") or "").strip()
+    archetype_subtitle = (
+        str(data.get("archetype_subtitle") or "").strip()
+        or TIER_SUBTITLES.get(tier, "")
+    )
 
     report = {
         "needs_interrogation": needs,
@@ -2120,6 +2167,11 @@ async def analyze_stage_chain(
         "needs_clarification": needs,
         "clarification_data": interrogation,
         "tier": tier,
+        "tier_title": TIER_TITLES.get(tier, ""),
+        "tier_subtitle": TIER_SUBTITLES.get(tier, ""),
+        "score_percent": score_percent,
+        "earned_points": round(earned_points, 2),
+        "total_questions": total_questions,
         "archetype_title": archetype_title,
         "archetype_subtitle": archetype_subtitle,
         "mastery_status": status,

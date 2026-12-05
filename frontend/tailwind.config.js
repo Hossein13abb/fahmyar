@@ -59,7 +59,7 @@ export default {
         },
       },
       animation: {
-        'fade-up': 'fadeUp 0.5s ease-out both',
+        'fade-up': 'fadeUp 0.5s ease-out',
         breathe: 'breathe 2.6s ease-in-out infinite',
         shimmer: 'shimmer 1.6s linear infinite',
       },

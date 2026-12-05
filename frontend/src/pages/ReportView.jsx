@@ -1,7 +1,4 @@
 import { useEffect, useState } from 'react'
-import ReactMarkdown from 'react-markdown'
-import remarkMath from 'remark-math'
-import rehypeKatex from 'rehype-katex'
 import 'katex/dist/katex.min.css'
 import DetailedQuestions, { ContradictionCard, LiveTutorModal } from '../components/cognitive/DetailedQuestions'
 import {
@@ -14,30 +11,28 @@ import { useNavigate, useParams } from 'react-router-dom'
 import {
   AlertTriangle,
   Eye,
-  HelpCircle,
   ClipboardList,
   Lightbulb,
   NotebookPen,
   Printer,
   ArrowRight,
-  GitBranch,
   FlaskConical,
   CheckCircle2,
   ScanSearch,
   GraduationCap,
-  Puzzle,
   Search,
+  Sparkles,
+  Target,
   FileText,
-  Layers,
   FileDown,
   Loader2,
   Cpu,
 } from 'lucide-react'
 import client, { friendlyError } from '../api/client'
 import Badge from '../components/Badge'
-import MathText from '../components/MathText'
 import LoadingSpinner from '../components/LoadingSpinner'
 import { toFarsiNumber } from '../utils/faNumbers'
+import { MASTERY_TIERS, masteryTierOf } from '../utils/masteryTier'
 
 /**
  * کارتِ بخش — هر بخش یک «کارتِ پنل» با نوارِ گرادیانتیِ بالاست.
@@ -379,10 +374,92 @@ const faExamType = (t) => {
 // ── نقشهٔ رنگ و برچسبِ کارنامهٔ X-Ray ─────────────────────────────────────
 const MASTERY_LABEL = {
   MASTERED: 'مسلط',
-  ILLUSION_OF_COMPETENCE: 'توهمِ دانایی',
+  ILLUSION_OF_COMPETENCE: 'تست موفق، استدلال در حال رشد',
   JARGON_DEPENDENT: 'وابسته به اصطلاح',
   PARTIAL_FRAGMENTED: 'تکه‌تکه اما امیدبخش',
   UNSTRUCTURED: 'بی‌ساختار',
+}
+
+// برچسبِ چهار سطحِ تشخیصی — همیشه با درصدِ کارنامه هم‌راستا (فاز ۴۹).
+// کلیدهای yellow/orange/red برای سازگاری با کارنامه‌های قدیمی نگه داشته شده‌اند.
+const TIER_LABEL = {
+  emerald: 'تسلط مفهومی عمیق',
+  indigo: 'درک مفهومی خوب و رو به رشد',
+  amber: 'نیازمند تقویت و بازآموزی',
+  rose: 'دارای چالش‌های پایه‌ای',
+  yellow: 'نیازمند تقویت و بازآموزی',
+  orange: 'نیازمند تقویت و بازآموزی',
+  red: 'دارای چالش‌های پایه‌ای',
+}
+
+// ═══ پنج سطحِ دقیقِ عملکرد (فاز ۵۳) ═══
+// آستانه‌ها و برچسب‌ها از تنها منبعِ حقیقت (utils/masteryTier) می‌آیند تا با مدالِ
+// پروندهٔ شناختی و نقشهٔ حرارتیِ پنل دبیر هرگز واگرا نشوند؛ این‌جا فقط ظاهرِ هر سطح
+// تعریف می‌شود: ۸۵-۱۰۰ عالی · ۷۰-۸۴ خوب · ۴۵-۶۹ متوسط · ۲۰-۴۴ ضعیف · زیرِ ۲۰ عدمِ تسلط
+const PERFORMANCE_TIER_PRESENTATION = {
+  mastered: {
+    title: 'تسلط مفهومی عمیق و کامل',
+    note: 'تسلط کامل بر تمام ظرایف و مفاهیم سنجیده‌شده',
+    style: {
+      head: 'bg-gradient-to-l from-emerald-600 via-emerald-500 to-teal-500',
+      aurora: 'bg-teal-200/25',
+      chip: 'bg-white text-emerald-800',
+      chipGhost: 'bg-white/20 text-white ring-1 ring-white/25',
+    },
+  },
+  good: {
+    title: 'درک مفهومی خوب و رضایت‌بخش',
+    note: 'تسلط مناسب بر مفاهیم اصلی، همراه با جزئیاتی که با تمرین کوتاه کامل می‌شود',
+    style: {
+      head: 'bg-gradient-to-l from-indigo-600 via-indigo-500 to-blue-500',
+      aurora: 'bg-indigo-200/25',
+      chip: 'bg-white text-indigo-800',
+      chipGhost: 'bg-white/20 text-white ring-1 ring-white/25',
+    },
+  },
+  average: {
+    title: 'سطح متوسط — نیازمند تمرین و تثبیت',
+    note: 'مفهوم تا حدودی دریافت شده اما هنوز شکننده است و نیاز به حل تمرین دارد',
+    style: {
+      head: 'bg-gradient-to-l from-amber-600 via-amber-500 to-orange-500',
+      aurora: 'bg-orange-200/25',
+      chip: 'bg-white text-amber-800',
+      chipGhost: 'bg-white/20 text-white ring-1 ring-white/25',
+    },
+  },
+  weak: {
+    title: 'ضعیف — نیازمند بازآموزی و تمرین مداوم',
+    note: 'درک کافی شکل نگرفته و مبحث نیاز به مرور دوباره دارد',
+    style: {
+      head: 'bg-gradient-to-l from-orange-500 via-orange-500 to-amber-500',
+      aurora: 'bg-amber-200/25',
+      chip: 'bg-white text-orange-800',
+      chipGhost: 'bg-white/20 text-white ring-1 ring-white/25',
+    },
+  },
+  basic: {
+    title: 'عدم تسلط — نیازمند آموزش از پایه',
+    note: 'مفهوم هنوز شکل نگرفته و باید از ابتدا تدریس و مطالعه شود',
+    style: {
+      head: 'bg-gradient-to-l from-rose-600 via-rose-500 to-pink-500',
+      aurora: 'bg-rose-200/25',
+      chip: 'bg-white text-rose-800',
+      chipGhost: 'bg-white/20 text-white ring-1 ring-white/25',
+    },
+  },
+}
+
+const PERFORMANCE_TIERS = MASTERY_TIERS.map((tier) => ({
+  ...tier,
+  status: tier.label,
+  ...PERFORMANCE_TIER_PRESENTATION[tier.key],
+}))
+
+// سطحِ عملکردِ یک درصد بر اساسِ بازه‌های بالا؛ برای نبودِ عدد null می‌دهد.
+const tierFromScore = (pct) => {
+  const base = masteryTierOf(pct)
+  if (!base) return null
+  return PERFORMANCE_TIERS.find((t) => t.key === base.key) ?? null
 }
 
 // هدرِ «کارنامهٔ اشعهٔ ایکس» هم روشن است، هم‌خانواده با بقیهٔ کارت‌ها.
@@ -402,9 +479,10 @@ const MASTERY_STYLE = {
     chipGhost: 'bg-white/20 text-white ring-1 ring-white/25',
   },
   ILLUSION_OF_COMPETENCE: {
-    head: 'bg-gradient-to-l from-rose-600 via-rose-500 to-red-500',
-    aurora: 'bg-rose-200/25',
-    chip: 'bg-white text-rose-800',
+    // تست را درست زده و پایهٔ خوبی دارد؛ این وضعیت «در حال رشد» است، نه شکست.
+    head: 'bg-gradient-to-l from-indigo-600 via-indigo-500 to-blue-500',
+    aurora: 'bg-indigo-200/25',
+    chip: 'bg-white text-indigo-800',
     chipGhost: 'bg-white/20 text-white ring-1 ring-white/25',
   },
   JARGON_DEPENDENT: {
@@ -425,6 +503,18 @@ const MASTERY_STYLE = {
     chip: 'bg-white text-slate-800',
     chipGhost: 'bg-white/20 text-white ring-1 ring-white/25',
   },
+}
+
+// رنگِ نوارِ سربرگ بر اساسِ سطحِ تشخیصی (هم‌راستا با درصدِ کارنامه).
+// کلیدهای yellow/orange/red برای کارنامه‌های قدیمی به همان سطح‌های جدید نگاشت می‌شوند.
+const TIER_STYLE = {
+  emerald: MASTERY_STYLE.MASTERED,
+  indigo: MASTERY_STYLE.ILLUSION_OF_COMPETENCE,
+  amber: MASTERY_STYLE.PARTIAL_FRAGMENTED,
+  rose: MASTERY_STYLE.UNSTRUCTURED,
+  yellow: MASTERY_STYLE.JARGON_DEPENDENT,
+  orange: MASTERY_STYLE.PARTIAL_FRAGMENTED,
+  red: MASTERY_STYLE.UNSTRUCTURED,
 }
 
 const FINDING_LABEL = {
@@ -451,6 +541,212 @@ const rawStudentAnswer = (text) => {
     }
   }
   return s
+}
+
+// ── فاز ۵۱: اجزای کارنامهٔ رسمیِ چاپی ─────────────────────────────────────
+const ACADEMIC_YEAR = '۱۴۰۴-۱۴۰۵'
+
+// پارسِ هوشمندِ متنِ جمع‌بندی — شکستنِ پاراگرافِ فله‌ای به جمله‌های منظم
+// تا در کارتِ داشبورد به‌صورتِ بخش‌بخش و خوانا نمایش داده شود.
+const splitSummarySentences = (text) => {
+  const raw = String(text ?? '').replace(/\s+/g, ' ').trim()
+  if (!raw) return []
+  return raw
+    .split(/(?<=[.!?؟…؛])\s+/)
+    .map((s) => s.trim())
+    .filter(Boolean)
+}
+
+// برچسبِ وضعیتِ عملکرد برای برگهٔ رسمی — از همان بازه‌های ۵گانهٔ عملکرد (فاز ۵۳):
+// ≥۸۵ عالی · ≥۷۰ خوب · ≥۴۵ متوسط · ≥۲۰ ضعیف · زیرِ ۲۰ عدمِ تسلط.
+const masteryStatusFa = (pct) => {
+  const t = tierFromScore(pct)
+  return t ? t.status : 'بدون پاسخ'
+}
+
+// ══════════ برگهٔ رسمیِ چاپی (OfficialPrintReport) ══════════
+// کاملاً مستقل از نمای وب: با «hidden print:block» فقط هنگام چاپ/PDF
+// رندر می‌شود و یک برگهٔ رسمیِ A4 می‌سازد — بدونِ گرادیانت، سایه یا
+// کنترلِ تعاملی. ساختار: سربرگِ وزارتی ← جدولِ شناسنامه ← جدولِ
+// ابعادِ پنج‌گانه ← کادرِ تحلیلِ مشاوره‌ای ← ردیفِ امضاها.
+function OfficialPrintReport({
+  report,
+  stageDims,
+  dimTitle,
+  strongDims,
+  weakDims,
+  takeaway,
+  detailSentences,
+  mentorNote,
+  tierText,
+  tierNote,
+  scorePercent,
+  identity,
+  evalDate,
+  trackingCode,
+}) {
+  const ordered = (Array.isArray(stageDims) ? stageDims : [])
+    .slice()
+    .sort((a, b) => (Number(a?.order) || 0) - (Number(b?.order) || 0))
+  const list = (arr) => (arr.length > 0 ? arr.map((d, i) => dimTitle(d, i)).join('، ') : '—')
+  const cells = [
+    { label: 'نام و نام خانوادگی', value: identity.student_name },
+    { label: 'شماره داوطلبی / کد ملی', value: identity.candidate_code || identity.national_code || '' },
+    {
+      label: 'پایه و رشتهٔ تحصیلی',
+      value: [identity.student_grade, identity.student_major].filter(Boolean).join(' — '),
+    },
+    { label: 'نام آموزشگاه', value: identity.school_name },
+    { label: 'نام درس و مبحث', value: identity.subject_and_topic },
+    { label: 'تاریخ برگزاری', value: evalDate },
+  ]
+  const signBoxes = ['دبیر مربوطه', 'مشاور تحصیلی آموزشگاه', 'مهر و امضای مدیریت دبیرستان']
+  return (
+    <section className="official-print hidden print:block bg-white p-0 m-0 text-black">
+      {/* ── سربرگ رسمی وزارتی ── */}
+      <header className="flex items-start justify-between gap-4 border-b-2 border-slate-800 pb-3">
+        <div className="flex items-center gap-3">
+          <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-lg border border-slate-400">
+            <GraduationCap className="h-8 w-8 text-slate-700" />
+          </div>
+          <div className="leading-6">
+            <p className="text-[13px] font-black">جمهوری اسلامی ایران</p>
+            <p className="text-[12px] font-bold">وزارت آموزش و پرورش</p>
+          </div>
+        </div>
+        <div className="min-w-[14rem] flex-1 text-center">
+          <h1 className="text-[15px] font-black leading-7">کارنامهٔ رسمی سنجش شناختی و عمیق مفاهیم درسی</h1>
+          {identity.school_name && <p className="mt-1 text-[12px] font-bold">{identity.school_name}</p>}
+          {report.concept_name && (
+            <p className="mt-0.5 text-[11px] font-bold text-slate-600">عنوان آزمون: {report.concept_name}</p>
+          )}
+        </div>
+        <div className="space-y-0.5 text-[10.5px] font-bold leading-6">
+          <p>سال تحصیلی: {ACADEMIC_YEAR}</p>
+          <p>تاریخ برگزاری: {evalDate || '—'}</p>
+          <p>
+            کد یکتای رهگیری:{' '}
+            <span className="font-mono" dir="ltr">
+              {trackingCode || '—'}
+            </span>
+          </p>
+        </div>
+      </header>
+
+      {/* ── جدولِ مشخصاتِ شناسنامه‌ایِ دانش‌آموز ── */}
+      <table className="mt-3 w-full border-collapse border border-slate-300">
+        <tbody>
+          {[0, 1].map((r) => (
+            <tr key={r} className="print-break-inside-avoid">
+              {cells.slice(r * 3, r * 3 + 3).map((c) => (
+                <td key={c.label} className="border border-slate-300 px-3 py-1.5 align-top">
+                  <span className="block text-[9.5px] font-bold text-slate-500">{c.label}</span>
+                  <span className="mt-0.5 block truncate text-[12px] font-black text-slate-900" title={String(c.value ?? '')}>
+                    {c.value || '—'}
+                  </span>
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+
+      {/* ── جدولِ کارنامهٔ مفهومی — ریزمهارت‌ها و ابعادِ ۵گانه ── */}
+      <p className="mt-4 text-[12px] font-black text-slate-900">جدول کارنامهٔ مفهومی — ریزمهارت‌ها و ابعاد پنج‌گانهٔ فهم</p>
+      <table className="mt-1.5 w-full border-collapse text-[11px]">
+        <thead>
+          <tr className="bg-slate-100">
+            {['بعد شناختی', 'مهارت مورد سنجش', 'وضعیت عملکرد', 'تراز مفهومی'].map((h) => (
+              <th key={h} className="border border-slate-300 px-2 py-1.5 text-right font-black text-slate-800">
+                {h}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {ordered.map((d, i) => {
+            const pct = d?.score_pct === null || d?.score_pct === undefined ? null : Number(d.score_pct)
+            return (
+              <tr key={d?.key || d?.id || i} className="print-break-inside-avoid">
+                <td className="border border-slate-300 px-2 py-1.5 font-bold text-slate-700">
+                  {DIM_LABEL[d?.id] || STAGE_NAMES[i] || '—'}
+                </td>
+                <td className="border border-slate-300 px-2 py-1.5 font-black text-slate-900">{dimTitle(d, i)}</td>
+                <td className="border border-slate-300 px-2 py-1.5 font-bold text-slate-800">{masteryStatusFa(pct)}</td>
+                <td className="border border-slate-300 px-2 py-1.5 text-center font-black tabular-nums text-slate-900">
+                  {pct === null ? '—' : `${toFarsiNumber(Math.round(pct))}٪`}
+                </td>
+              </tr>
+            )
+          })}
+          <tr className="bg-slate-50 print-break-inside-avoid">
+            <td className="border border-slate-300 px-2 py-1.5 font-black text-slate-900" colSpan={2}>
+              تراز کل و کهن‌الگوی شناختی
+            </td>
+            <td className="border border-slate-300 px-2 py-1.5 font-bold text-slate-800">{tierText || '—'}</td>
+            <td className="border border-slate-300 px-2 py-1.5 text-center font-black tabular-nums text-slate-900">
+              {scorePercent === null ? '—' : `${toFarsiNumber(Math.round(scorePercent))}٪`}
+            </td>
+          </tr>
+        </tbody>
+      </table>
+
+      {/* ── کادرِ تحلیلِ مشاوره‌ای و جمع‌بندی ── */}
+      <div className="print-break-inside-avoid mt-4 rounded-lg border border-slate-300 p-3">
+        <p className="text-[12px] font-black text-slate-900">کادر تحلیل مشاوره‌ای و جمع‌بندی</p>
+        {tierNote && (
+          <p className="mt-1.5 text-justify text-[11.5px] font-bold leading-6 text-slate-800">
+            <span className="font-black text-slate-900">تفسیر سطح: </span>
+            {tierNote}
+          </p>
+        )}
+        {takeaway && <p className="mt-1.5 text-justify text-[11.5px] font-bold leading-6 text-slate-800">{takeaway}</p>}
+        <div className="mt-2 space-y-1.5 text-justify text-[11px] leading-6 text-slate-700">
+          <p>
+            <span className="font-black text-slate-900">نقاط قوت: </span>
+            {list(strongDims)}
+          </p>
+          <p>
+            <span className="font-black text-slate-900">زمینه‌های نیازمند بازآموزی و تمرین: </span>
+            {list(weakDims)}
+          </p>
+          {detailSentences.length > 0 && (
+            <p>
+              <span className="font-black text-slate-900">یافته‌های کلیدی: </span>
+              {detailSentences.join(' ')}
+            </p>
+          )}
+          {mentorNote && (
+            <p>
+              <span className="font-black text-slate-900">توصیهٔ کلیدی: </span>
+              {mentorNote}
+            </p>
+          )}
+        </div>
+      </div>
+
+      {/* ── ردیفِ امضاها و تأییدیه‌ها ── */}
+      <div className="mt-5 grid grid-cols-3 gap-4">
+        {signBoxes.map((title) => (
+          <div
+            key={title}
+            className="print-break-inside-avoid flex h-24 flex-col items-center justify-between rounded-lg border border-dashed border-slate-400 px-3 py-2 text-center"
+          >
+            <p className="text-[11px] font-black leading-5 text-slate-800">{title}</p>
+            <span aria-hidden="true" className="block h-px w-4/5 bg-slate-400" />
+            <p className="text-[9px] text-slate-500">نام و امضا</p>
+          </div>
+        ))}
+      </div>
+      <p className="mt-3 text-justify text-[9.5px] leading-5 text-slate-500">
+        این کارنامه یک سندِ تشخیصیِ آموزشی است و نمرهٔ رسمی یا رتبهٔ کنکور نیست. محتوای آن فقط برای دانش‌آموز،
+        خانواده و کادرِ آموزشیِ مدرسه است.
+      </p>
+      <p className="mt-1 text-center text-[9px] text-slate-400">
+        سامانهٔ آموزشی فهامیار · کارنامهٔ اشعهٔ ایکس · {ACADEMIC_YEAR}
+      </p>
+    </section>
+  )
 }
 
 function ExamReport({ report, mode, onBackToDashboard, sessionIdProp }) {
@@ -504,14 +800,48 @@ function ExamReport({ report, mode, onBackToDashboard, sessionIdProp }) {
   const stageDims = Array.isArray(report.stage_dimensions) ? report.stage_dimensions : []
   const mastery = report.mastery_status ?? null
   const tier = report.tier ?? null
+  const tierTitle = report.tier_title ?? null
+  const tierSubtitle = report.tier_subtitle ?? null
+  const scorePercent = Number.isFinite(Number(report.score_percent)) ? Number(report.score_percent) : null
+  // سطحِ عملکرد — اول از بازه‌های ۵گانهٔ مطلقِ درصد (فاز ۵۳)؛ فقط برای
+  // کارنامه‌های قدیمیِ بدونِ درصد، از کلیدِ تشخیصیِ بک‌اند استفاده می‌شود.
+  const perfTier = tierFromScore(scorePercent)
   const archetypeTitle = report.archetype_title ?? report.persona_title ?? null
-  const archetypeSubtitle = report.archetype_subtitle ?? null
-  const personaTitle = archetypeTitle
+  const archetypeSubtitle = report.archetype_subtitle ?? (perfTier ? perfTier.note : tierSubtitle) ?? null
+  const personaTitle = archetypeTitle ?? (perfTier && perfTier.title) ?? tierTitle
   const executiveSummary = report.executive_summary ?? null
   const mentorNote = report.mastery_note ?? null
+  // ── پارسِ جمع‌بندی: جملهٔ اول = پیامِ محوری، بقیه = جزئیاتِ تحلیل ──
+  const [takeaway, ...detailSentences] = splitSummarySentences(executiveSummary)
+  // ── مهارت‌ها از ابعادِ پنج‌گانه: تسلطِ ≥۷۰٪ (سطحِ «خوب» به بالا) در ستونِ
+  //    قوت‌ها می‌نشیند؛ با بازه‌های جدید، ۵۰٪ دیگر «قوی» حساب نمی‌شود (فاز ۵۳) ──
+  const orderedDims = stageDims
+    .slice()
+    .sort((a, b) => (Number(a?.order) || 0) - (Number(b?.order) || 0))
+  const isStrongDim = (d) => d?.score_pct !== null && d?.score_pct !== undefined && Number(d.score_pct) >= 70
+  const strongDims = orderedDims.filter(isStrongDim)
+  const weakDims = orderedDims.filter((d) => !isStrongDim(d))
+  const dimTitle = (d, i) =>
+    d?.title || d?.stage_title || DIM_LABEL[d?.id] || `مهارت ${toFarsiNumber(i + 1)}`
+  // سبک و برچسبِ سطحِ عملکرد — برای بجِ سربرگِ یکتای بالای صفحه.
+  // اولویت با بازه‌های ۵گانهٔ درصد (فاز ۵۳)؛ کلیدِ بک‌اند فقط fallback است.
+  const heroStyle =
+    (perfTier && perfTier.style) || (tier && TIER_STYLE[tier]) || MASTERY_STYLE[mastery] || MASTERY_STYLE.UNSTRUCTURED
+  const tierText =
+    (perfTier && perfTier.title) || (tier && TIER_LABEL[tier]) || MASTERY_LABEL[mastery] || 'وضعیتِ نامشخص'
+  const tierNote = perfTier ? perfTier.note : null
   const generatedAt = report.generated_at
     ? new Date(report.generated_at).toLocaleDateString('fa-IR', { dateStyle: 'long' })
     : ''
+
+  // ── فاز ۵۱: هویتِ رسمیِ کارنامه ──
+  // از ``report.identity`` می‌آید (بک‌اند از پروندهٔ خودِ دانش‌آموز می‌خواند)،
+  // نه از نشستِ کاربر؛ وگرنه در نمای معلم، نامِ معلم چاپ می‌شد.
+  const identity = report.identity && typeof report.identity === 'object' ? report.identity : {}
+  const evalDate = identity.evaluated_on
+    ? new Date(identity.evaluated_on).toLocaleDateString('fa-IR', { dateStyle: 'long' })
+    : generatedAt
+  const trackingCode = identity.tracking_code ? toFarsiNumber(identity.tracking_code) : ''
 
   return (
     /* ``overflow-x-clip``: سه هالهٔ تزئینیِ زیر با عرضِ ثابت از کادر بیرون
@@ -542,9 +872,16 @@ function ExamReport({ report, mode, onBackToDashboard, sessionIdProp }) {
         className="pointer-events-none absolute bottom-10 right-1/4 -z-10 h-80 w-80 rounded-full bg-amber-200/20 blur-3xl"
       />
 
+      {/* ══════════ نمای وب — در چاپ کامل پنهان می‌شود ══════════
+          تمامِ بخش‌های تعاملیِ وب (بنر، کارت‌ها، دکمه‌ها، مودال‌ها) داخلِ
+          همین کانتینرند؛ هنگام چاپ/PDF فقط «برگهٔ رسمی» که بعد از این
+          کانتینر می‌آید به موتورِ چاپ ارسال می‌شود. */}
+      <div className="print:hidden">
       <div className="animate-fade-up space-y-5">
-      {/* ── سربرگ گزارش ── */}
-      <section className="relative overflow-hidden rounded-3xl bg-gradient-to-l from-brand-900 via-brand-800 to-emerald-700 p-6 text-white shadow-panel">
+      {/* ══════════ بنر دیجیتال — فقط نمایش ══════════
+          سربرگِ تمیزِ «کارنامهٔ اشعهٔ ایکس» با عنوانِ کهن‌الگو، بج‌ها،
+          درصدِ امتیاز و دکمهٔ چاپ. در چاپ پنهان می‌شود. */}
+      <section className="print:hidden relative overflow-hidden rounded-3xl bg-gradient-to-l from-brand-900 via-brand-800 to-emerald-700 p-6 text-white shadow-panel">
         {/* هالهٔ گوشه‌ها — عمق بدونِ تیرگیِ اضافه */}
         <span
           className="pointer-events-none absolute -left-16 -top-20 h-52 w-52 rounded-full bg-emerald-400/25 blur-3xl"
@@ -554,129 +891,199 @@ function ExamReport({ report, mode, onBackToDashboard, sessionIdProp }) {
           className="pointer-events-none absolute -bottom-24 -right-10 h-56 w-56 rounded-full bg-teal-300/20 blur-3xl"
           aria-hidden="true"
         />
-        <div className="relative flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <p className="flex items-center gap-2 text-[11px] font-bold text-emerald-200">
-            <ClipboardList className="h-4 w-4" />
-            گزارش تشخیصی آزمون جامع · {generatedAt}
-          </p>
-          <h1 className="mt-1.5 text-2xl font-black text-white drop-shadow-[0_2px_6px_rgba(0,0,0,0.18)] sm:text-3xl">{report.concept_name ?? 'مفهوم نامشخص'}</h1>
-          <div className="mt-3 flex flex-wrap items-center gap-2">
-            <span className="chip bg-white/15 text-white ring-1 ring-white/25 backdrop-blur-sm">
-              <span className="h-1.5 w-1.5 rounded-full bg-emerald-300 shadow-[0_0_6px_rgba(110,231,183,0.9)]" />
-              تکمیل‌شده
-            </span>
-            <span className="chip bg-white/10 text-white/90 ring-1 ring-white/20">{toFarsiNumber(report.questions_answered ?? perQuestion.length)} سؤال تحلیل شد</span>
-            {/* بجِ مدلِ ارزیاب — کاربر همیشه می‌داند کارنامه با چه مدلی ساخته شده */}
-            {modelName && (
-              <span
-                className="chip inline-flex items-center gap-1.5 bg-white/95 text-brand-900 shadow-sm"
-                dir="ltr"
-                title="مدل هوش مصنوعی که این آزمون را تولید و ارزیابی کرده است"
-              >
-                <Cpu className="h-3.5 w-3.5 text-brand-700" />
-                <span className="font-black">مدل ارزیاب:</span>
-                <code className="font-mono text-[11px] font-bold">{modelName}</code>
+        <div className="relative flex flex-wrap items-start justify-between gap-5">
+          <div className="min-w-0 flex-1">
+            <p className="flex items-center gap-2 text-[11px] font-bold text-emerald-200">
+              <ClipboardList className="h-4 w-4" />
+              کارنامهٔ اشعهٔ ایکس · {generatedAt}
+            </p>
+            <h1 className="mt-2 text-2xl font-black leading-tight text-white drop-shadow-[0_2px_6px_rgba(0,0,0,0.18)] sm:text-[32px]">
+              {personaTitle ? `«${personaTitle}»` : (report.concept_name ?? 'مفهوم نامشخص')}
+            </h1>
+            {report.concept_name && personaTitle && (
+              <p className="mt-1.5 text-[13px] font-bold text-emerald-100">{report.concept_name}</p>
+            )}
+            <div className="mt-4 flex flex-wrap items-center gap-2">
+              <span className="chip bg-white/15 text-white ring-1 ring-white/25 backdrop-blur-sm">
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-300 shadow-[0_0_6px_rgba(110,231,183,0.9)]" />
+                تکمیل‌شده
               </span>
+              <span className={`chip font-black shadow-sm ${heroStyle.chip}`}>{tierText}</span>
+            </div>
+            {tierNote && (
+              <p className="mt-2 max-w-xl text-[12px] font-bold leading-6 text-emerald-100">{tierNote}</p>
             )}
           </div>
-        </div>
-        <div className="no-print flex shrink-0 flex-col gap-2">
-          <DownloadPdfButton sessionId={report.session_id} />
-          <button onClick={() => window.print()} className="flex items-center justify-center gap-2 rounded-2xl border border-white/30 bg-white/10 px-5 py-3 text-[13px] font-black text-white backdrop-blur-sm transition hover:bg-white/20">
-            <Printer className="h-5 w-5" />
-            چاپ / دانلود گزارش
-          </button>
-          <button
-            onClick={handleBack}
-            className="flex items-center justify-center gap-2 rounded-2xl border border-white/30 bg-white/10 px-5 py-3 text-[13px] font-bold text-white backdrop-blur-sm transition hover:bg-white/20"
-          >
-            <ArrowRight className="h-5 w-5" />
-            {backLabel}
-          </button>
-        </div>
+          <div className="flex shrink-0 flex-col items-stretch gap-2.5">
+            {scorePercent !== null && (
+              <div className="flex items-center justify-center gap-2 rounded-2xl bg-white/10 px-6 py-3.5 ring-1 ring-white/20 backdrop-blur-sm">
+                <span className="text-3xl font-black tabular-nums text-white">
+                  {toFarsiNumber(Math.round(scorePercent))}٪
+                </span>
+                <span className="text-[10px] font-bold leading-4 text-emerald-100">امتیاز کل</span>
+              </div>
+            )}
+            <button
+              onClick={() => window.print()}
+              className="flex items-center justify-center gap-2 rounded-2xl bg-emerald-300 px-6 py-3.5 text-[14px] font-black text-brand-950 shadow-lg ring-2 ring-white/40 transition hover:bg-emerald-200"
+            >
+              <Printer className="h-5 w-5" />
+              چاپ کارنامه رسمی / خروجی PDF
+            </button>
+            <button
+              onClick={handleBack}
+              className="flex items-center justify-center gap-2 rounded-2xl border border-white/30 bg-white/10 px-6 py-3 text-[13px] font-bold text-white backdrop-blur-sm transition hover:bg-white/20"
+            >
+              <ArrowRight className="h-5 w-5" />
+              {backLabel}
+            </button>
+          </div>
         </div>
       </section>
 
-      {/* ── کارنامهٔ اشعهٔ ایکس — حکمِ شناختی ── */}
-      {(mastery || personaTitle || crossCheck.length > 0 || executiveSummary) && (
+      {/* ── تحلیل و جمع‌بندی هوشمند یادگیری — کارتِ داشبوردِ مدرن ──
+          ساختار: هدر (آیکونِ درخشان + عنوان) ← پیامِ محوری ← دو ستونِ
+          قوت/تمرین ← جمله‌های منظمِ تحلیل ← فوترِ توصیهٔ کاربردی.
+          متنِ فله‌ایِ سرور با splitSummarySentences به بخش‌های مرتب تبدیل می‌شود. */}
+      {(archetypeSubtitle || executiveSummary || mentorNote || stageDims.length > 0) && (
         <section className="card overflow-hidden p-0">
-          {(() => {
-            const TIER_STYLE = {
-              emerald: MASTERY_STYLE.MASTERED,
-              yellow: MASTERY_STYLE.JARGON_DEPENDENT,
-              orange: MASTERY_STYLE.PARTIAL_FRAGMENTED,
-              red: MASTERY_STYLE.UNSTRUCTURED,
-            }
-            const st = (tier && TIER_STYLE[tier]) || MASTERY_STYLE[mastery] || MASTERY_STYLE.UNSTRUCTURED
-            return (
-              <div className={`relative overflow-hidden px-6 py-5 ${st.head}`}>
-                {/* هالهٔ گوشه — همان نوارِ رنگی، ولی با عمق */}
+          {/* هدر کارت */}
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 bg-gradient-to-l from-brand-50/60 via-white to-emerald-50/40 px-6 py-4">
+            <div className="flex items-center gap-3">
+              <span className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-brand-700 to-emerald-600 text-white shadow-lg shadow-brand-600/25">
+                <span aria-hidden="true" className="absolute inset-0 rounded-2xl bg-emerald-400/40 blur-lg" />
+                <Sparkles className="relative h-5 w-5" />
+              </span>
+              <div>
+                <h3 className="text-[14.5px] font-black text-brand-950">تحلیل و جمع‌بندی هوشمند یادگیری</h3>
+                <p className="text-[11px] font-medium text-slate-500">تصویرِ کلانِ عملکردِ تو، از زبانِ تحلیلگرِ هوشمند</p>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="chip bg-slate-100 text-slate-600 ring-1 ring-slate-200">
+                {toFarsiNumber(report.questions_answered ?? perQuestion.length)} سؤال تحلیل شد
+              </span>
+              {modelName && (
                 <span
-                  className={`pointer-events-none absolute -left-12 -top-16 h-44 w-44 rounded-full blur-3xl ${st.aurora}`}
-                  aria-hidden="true"
-                />
-                <div className="relative flex flex-wrap items-center gap-2">
-                  <span
-                    className={`rounded-full px-2.5 py-1 text-[10px] font-black ${st.chipGhost}`}
-                  >
-                    کارنامهٔ اشعهٔ ایکس
-                  </span>
-                  <span className={`rounded-full px-2.5 py-1 text-[10px] font-black shadow-sm ${st.chip}`}>
-                    {MASTERY_LABEL[mastery] ?? 'وضعیتِ نامشخص'}
-                  </span>
-                </div>
-                {personaTitle && (
-                  <h2 className="relative mt-2.5 text-2xl font-black tracking-tight text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.18)] sm:text-3xl">
-                    «{personaTitle}»
-                  </h2>
+                  className="chip inline-flex items-center gap-1.5 bg-slate-100 text-slate-600 ring-1 ring-slate-200"
+                  dir="ltr"
+                  title="مدل هوش مصنوعی که این آزمون را تولید و ارزیابی کرده است"
+                >
+                  <Cpu className="h-3.5 w-3.5 text-brand-700" />
+                  <span className="font-black">مدل ارزیاب:</span>
+                  <code className="font-mono text-[11px] font-bold">{modelName}</code>
+                </span>
+              )}
+            </div>
+          </div>
+
+          <div className="space-y-4 p-6">
+            {/* پیامِ محوری (Takeaway) — جملهٔ ارزیابیِ کلی */}
+            {(takeaway || archetypeSubtitle) && (
+              <div className="rounded-2xl border border-brand-100 bg-brand-50/70 px-5 py-4">
+                {takeaway && (
+                  <>
+                    <p className="text-[10px] font-black tracking-wide text-brand-500">پیامِ محوری</p>
+                    <p className="mt-1 text-justify text-[14px] font-bold leading-loose text-brand-950">{takeaway}</p>
+                  </>
                 )}
                 {archetypeSubtitle && (
-                  <p className="relative mt-1.5 text-justify text-[13px] font-medium leading-relaxed text-white/95">
+                  <p className={`text-justify text-[11.5px] font-medium leading-6 text-slate-500 ${takeaway ? 'mt-2 border-t border-brand-100/80 pt-2' : ''}`}>
                     {archetypeSubtitle}
                   </p>
                 )}
-                {executiveSummary && (
-                  /* روایتِ تیپ‌شناسی: متنِ دوم‌شخصِ چند‌جمله‌ای. ``text-justify``
-                     لبهٔ راست را صاف می‌کند و ``leading-loose`` بینِ خطوطِ
-                     فارسی فاصلهٔ خوانا می‌سازد — بدونِ آن، پاراگرافِ ۴-۵ جمله‌ای
-                     به یک بلوکِ فشرده تبدیل می‌شد. */
-                  <p className="relative mt-3 max-w-3xl text-justify text-[13px] font-medium leading-loose text-white/95">
-                    {executiveSummary}
-                  </p>
-                )}
-              </div>
-            )
-          })()}
-
-          {mentorNote && (
-            <div className="border-b border-slate-100 bg-slate-50 px-6 py-3 text-justify text-[12px] font-medium leading-loose text-slate-700">
-              {mentorNote}
-            </div>
-          )}
-
-          <div className="p-6">
-            <h3 className="flex items-center gap-2 text-[13px] font-black text-brand-950">
-              <Search className="h-4 w-4 text-brand-600" />
-              شکارِ تناقض — مقایسهٔ پاسخ‌ها با هم
-            </h3>
-            {crossCheck.length === 0 ? (
-              <p className="mt-2 text-[12px] text-slate-500">تناقضِ روشنی میان پاسخ‌هایت پیدا نشد.</p>
-            ) : (
-              <div className="mt-3 grid gap-3 sm:grid-cols-2">
-                {crossCheck.map((f, i) => (
-                  <ContradictionCard
-                    key={i}
-                    finding={f}
-                    onTeach={() => {
-                      setTutorFinding({ type: 'contradiction', finding: f, findingIndex: i })
-                      setContradictionOpen(true)
-                    }}
-                  />
-                ))}
               </div>
             )}
 
+            {/* دو ستونِ نقاطِ قوت / زمینه‌های نیازمندِ تمرین */}
+            {stageDims.length > 0 && (
+              <div className="grid gap-4 lg:grid-cols-2">
+                {/* ستونِ راست — سبزِ زمردی */}
+                <div className="rounded-2xl border border-emerald-100 bg-emerald-50/50 p-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <h4 className="flex items-center gap-2 text-[12.5px] font-black text-emerald-900">
+                      <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+                      نقاط قوت و مهارت‌های تثبیت‌شده
+                    </h4>
+                    <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-black text-emerald-700">
+                      {toFarsiNumber(strongDims.length)} مورد
+                    </span>
+                  </div>
+                  {strongDims.length > 0 ? (
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      {strongDims.map((d, i) => (
+                        <span
+                          key={d?.key || d?.id || i}
+                          className="inline-flex items-center gap-1.5 rounded-full bg-white px-3 py-1.5 text-[11.5px] font-bold text-emerald-900 shadow-sm ring-1 ring-emerald-200"
+                        >
+                          <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
+                          {dimTitle(d, i)}
+                          <span className="rounded-full bg-emerald-100 px-1.5 py-0.5 text-[10px] font-black tabular-nums text-emerald-700">
+                            {toFarsiNumber(Math.round(Number(d.score_pct)))}٪
+                          </span>
+                        </span>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="mt-3 text-[11.5px] leading-6 text-slate-500">در این آزمون مهارتِ تثبیت‌شده‌ای ثبت نشد — با تمرینِ هدفمند، این ستون پر می‌شود.</p>
+                  )}
+                </div>
+
+                {/* ستونِ چپ — کهربایی */}
+                <div className="rounded-2xl border border-amber-200/70 bg-amber-50/60 p-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <h4 className="flex items-center gap-2 text-[12.5px] font-black text-amber-900">
+                      <Target className="h-4 w-4 text-amber-600" />
+                      زمینه‌های نیازمند بازآموزی و تمرین
+                    </h4>
+                    <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-black text-amber-700">
+                      {toFarsiNumber(weakDims.length)} مورد
+                    </span>
+                  </div>
+                  {weakDims.length > 0 ? (
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      {weakDims.map((d, i) => (
+                        <span
+                          key={d?.key || d?.id || i}
+                          className="inline-flex items-center gap-1.5 rounded-full bg-white px-3 py-1.5 text-[11.5px] font-bold text-amber-900 shadow-sm ring-1 ring-amber-200"
+                        >
+                          <Target className="h-3.5 w-3.5 shrink-0 text-amber-500" />
+                          {dimTitle(d, i)}
+                          <span className="rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-black tabular-nums text-amber-700">
+                            {d?.score_pct === null || d?.score_pct === undefined ? 'بدون پاسخ' : `${toFarsiNumber(Math.round(Number(d.score_pct)))}٪`}
+                          </span>
+                        </span>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="mt-3 text-[11.5px] leading-6 text-slate-500">هیچ زمینهٔ ضعیفی پیدا نشد — عملکردِ یکدست و پایدار!</p>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* جزئیاتِ تحلیل — جمله‌های منظمِ باقی‌مانده */}
+            {detailSentences.length > 0 && (
+              <ul className="space-y-2">
+                {detailSentences.map((s, i) => (
+                  <li key={i} className="flex items-start gap-2.5 rounded-xl bg-slate-50 px-4 py-2.5">
+                    <span aria-hidden="true" className="mt-[0.45rem] h-1.5 w-1.5 shrink-0 rounded-full bg-brand-400" />
+                    <span className="text-justify text-[12.5px] leading-7 text-slate-700">{s}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+
+            {/* فوتر — توصیهٔ کاربردیِ نهایی */}
+            {mentorNote && (
+              <div className="flex items-start gap-3 rounded-2xl border border-amber-100 bg-amber-50/50 px-5 py-4">
+                <Lightbulb className="mt-0.5 h-5 w-5 shrink-0 text-amber-500" />
+                <div>
+                  <p className="text-[10px] font-black tracking-wide text-amber-600">توصیهٔ کاربردی</p>
+                  <p className="mt-1 text-justify text-[12.5px] font-medium leading-7 text-amber-900">{mentorNote}</p>
+                </div>
+              </div>
+            )}
           </div>
         </section>
       )}
@@ -702,6 +1109,35 @@ function ExamReport({ report, mode, onBackToDashboard, sessionIdProp }) {
           مرحله می‌سازد. کارت‌ها حالا عنوانِ دانش‌آموزپسند، نوارِ تسلطِ
           شاهد‌محور و تحلیلِ یک‌خطی دارند. */}
       <DimensionsSection dimensions={stageDims} fallbackTitles={DIM_LABEL} />
+
+      {/* ── شکارِ تناقض — مقایسهٔ پاسخ‌ها با هم ──
+          حکمِ کلی و خلاصهٔ تشخیصی فقط در سربرگ و کارتِ «جمع‌بندی تشخیصی»
+          می‌آید؛ این کارت صرفاً تناقض‌های واقعیِ میان پاسخ‌ها را نشان می‌دهد. */}
+      <section className="card overflow-hidden p-0">
+          <div className="p-6">
+            <h3 className="flex items-center gap-2 text-[13px] font-black text-brand-950">
+              <Search className="h-4 w-4 text-brand-600" />
+              شکارِ تناقض — مقایسهٔ پاسخ‌ها با هم
+            </h3>
+            {crossCheck.length === 0 ? (
+              <p className="mt-2 text-[12px] text-slate-500">تناقضِ روشنی میان پاسخ‌هایت پیدا نشد.</p>
+            ) : (
+              <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                {crossCheck.map((f, i) => (
+                  <ContradictionCard
+                    key={i}
+                    finding={f}
+                    onTeach={() => {
+                      setTutorFinding({ type: 'contradiction', finding: f, findingIndex: i })
+                      setContradictionOpen(true)
+                    }}
+                  />
+                ))}
+              </div>
+            )}
+
+          </div>
+      </section>
 
       {/* ── (ب) تحلیل تفصیلی تک‌تک سوالات — کارت‌های ماژولار + معلمِ تعاملی ── */}
       <SectionCard
@@ -785,7 +1221,7 @@ function ExamReport({ report, mode, onBackToDashboard, sessionIdProp }) {
 
       {/* ── ردیابیِ مدل/هزینه (فقط برای معلم) ── */}
       {mode === 'teacher' && aiUsage && aiUsage.call_count > 0 && (
-        <SectionCard Icon={ScanSearch} title="ردیابیِ مدل و هزینه (برای معلم)" tone="amber">
+        <SectionCard Icon={ScanSearch} title="ردیابیِ مدل و هزینه (برای معلم)" tone="amber" className="no-print">
           <div className="grid gap-2 text-[12px] leading-7 text-slate-700 sm:grid-cols-2">
             <p>
               <span className="font-black text-slate-900">مدل: </span>
@@ -812,7 +1248,7 @@ function ExamReport({ report, mode, onBackToDashboard, sessionIdProp }) {
       )}
 
       {mode === 'teacher' && Array.isArray(report.evidence_log) && report.evidence_log.length > 0 && (
-        <SectionCard Icon={ScanSearch} title="لاگ خام شواهد (برای معلم)" tone="amber">
+        <SectionCard Icon={ScanSearch} title="لاگ خام شواهد (برای معلم)" tone="amber" className="no-print">
           <div className="max-h-96 space-y-2 overflow-auto">
             {report.evidence_log.map((entry, i) => (
               <div key={i} className="rounded-2xl border border-slate-100 bg-white p-3 text-[11px] leading-6 text-slate-600">
@@ -829,9 +1265,10 @@ function ExamReport({ report, mode, onBackToDashboard, sessionIdProp }) {
         </SectionCard>
       )}
 
-      <p className="pb-2 text-center text-[11px] text-slate-400">
+      <p className="no-print pb-2 text-center text-[11px] text-slate-400">
         این گزارش فقط برای تو و معلمت قابل مشاهده است.
       </p>
+      </div>
 
       {/* معلمِ تناقض — درلحظه، از /api/tutor/explain */}
       <LiveTutorModal
@@ -849,6 +1286,26 @@ function ExamReport({ report, mode, onBackToDashboard, sessionIdProp }) {
         onClose={() => setGapOpen(false)}
       />
       </div>
+
+      {/* ══════════ برگهٔ رسمیِ چاپی — فقط چاپ ══════════
+          کلِ نمایِ وب بالا در چاپ پنهان است؛ موتورِ چاپ فقط این برگهٔ
+          A4 وزارتی را می‌بیند (سربرگ، شناسنامه، جدول ابعاد، تحلیل، امضاها). */}
+      <OfficialPrintReport
+        report={report}
+        stageDims={stageDims}
+        dimTitle={dimTitle}
+        strongDims={strongDims}
+        weakDims={weakDims}
+        takeaway={takeaway}
+        detailSentences={detailSentences}
+        mentorNote={mentorNote}
+        tierText={tierText}
+        tierNote={tierNote}
+        scorePercent={scorePercent}
+        identity={identity}
+        evalDate={evalDate}
+        trackingCode={trackingCode}
+      />
     </div>
   )
 }
@@ -1049,7 +1506,7 @@ export default function ReportView({ mode = 'student', onBackToDashboard }) {
         )}
       </div>
 
-      <p className="pb-2 text-center text-[11px] text-slate-400">
+      <p className="no-print pb-2 text-center text-[11px] text-slate-400">
         این گزارش شخصی است و فقط برای تو (و معلمت) قابل مشاهده است — هرگز مقایسه یا رتبه‌بندی نمی‌شود.
       </p>
     </div>

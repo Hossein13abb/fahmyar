@@ -5,21 +5,21 @@ import logging
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy import false
 from sqlalchemy.orm import Session
 
 from api.routes_auth import get_current_user, require_roles
 from api.routes_assessment import _concept_dict
+from api.services.question_bank_sync import add_konkur_questions
 from curriculum_bridge import resolve_subject_display
 from engine.session_manager import question_to_teacher_dict
 from models.ai_log import AIUsageLog
 from models.concept import Concept
 from models.database import get_db
 from models.question import AssessmentSession, EvidenceStatus, Question
+from models.school import ClassroomTeacher
 from models.user import User
 from datetime import datetime, timedelta
-from urllib.parse import quote
-
-from fastapi.responses import StreamingResponse
 
 logger = logging.getLogger(__name__)
 from pydantic import BaseModel, Field
@@ -29,7 +29,6 @@ import re
 
 from reports.report_generator import build_report
 from reports.pdf_shared import DIFFICULTY_LABELS
-from reports.pdf_browser import BrowserRenderError, build_exam_pdf_browser
 from reports.session_status import (
     COMPREHENSION_LABELS,
     comprehension_status,
@@ -44,29 +43,114 @@ from ai.exam_generator import (
     persianize_svg_texts,
     to_persian_numbers,
 )
-from ai.json_sanitize import extract_json_array, safe_parse_json
+from ai.json_sanitize import normalize_structural_digits
 from ai.model_abstraction import get_router
 
 router = APIRouter(prefix="/api/teacher", tags=["teacher"])
 
 
+# ─────────────────────────────────────────────────────────────────────────────
+# ایزوله‌سازیِ داده بر اساس تخصیصِ کلاس (ClassroomTeacher)
+# دبیر فقط دانش‌آموزانِ کلاس‌هایی را می‌بیند که به او تخصیص یافته‌اند؛ اگر هیچ
+# کلاسی نداشته باشد، صفر دانش‌آموز و صفر آمار می‌بیند — نه کلِ دیتابیس.
+# ─────────────────────────────────────────────────────────────────────────────
+
+def _is_teacher(user: User) -> bool:
+    return (user.role or "") == "teacher"
+
+
+def _teacher_classroom_ids(db: Session, user: User) -> list[str]:
+    rows = (
+        db.query(ClassroomTeacher.classroom_id)
+        .filter(ClassroomTeacher.teacher_id == user.id)
+        .all()
+    )
+    return sorted({row[0] for row in rows if row[0]})
+
+
+def _scoped_students_query(
+    db: Session,
+    user: User,
+    classroom_id: Optional[str] = None,
+):
+    """پرس‌وجوی دانش‌آموزانِ قابلِ‌مشاهده برای کاربر.
+
+    دبیر به‌صورت سخت به کلاس‌های تخصیص‌یافته محدود می‌شود؛ اگر کلاسی نداشته
+    باشد خروجی همیشه خالی است. برای سایرِ نقش‌های ستادی رفتارِ قبلی حفظ می‌شود.
+    """
+    q = db.query(User).filter(User.role == "student")
+    if not _is_teacher(user):
+        if classroom_id:
+            q = q.filter(User.classroom_id == classroom_id)
+        return q
+    classroom_ids = _teacher_classroom_ids(db, user)
+    if classroom_id:
+        if classroom_id not in classroom_ids:
+            raise HTTPException(status_code=403, detail="این کلاس به شما تخصیص نیافته است.")
+        return q.filter(User.classroom_id == classroom_id)
+    if not classroom_ids:
+        return q.filter(false())
+    return q.filter(User.classroom_id.in_(classroom_ids))
+
+
 @router.get("/overview")
 def overview(
+    classroom_id: Optional[str] = Query(default=None),
     db: Session = Depends(get_db),
-    user: User = Depends(require_roles("teacher", "admin", "school_staff")),
+    user: User = Depends(require_roles("teacher", "admin", "school_staff", "school_admin", "super_admin")),
 ):
     from sqlalchemy import func
 
+    student_ids = [
+        row[0]
+        for row in _scoped_students_query(db, user, classroom_id).with_entities(User.id).all()
+    ]
+
+    sessions_total = 0
+    sessions_active = 0
+    if student_ids:
+        # فقط جلسه‌هایِ تکمیل‌شده برای دانش‌آموزانِ همین کلاس شمرده می‌شوند
+        # تا داده‌های ارثی/اشباح در آمار ظاهر نشوند.
+        sessions_total = (
+            db.query(func.count(AssessmentSession.id))
+            .filter(
+                AssessmentSession.student_id.in_(student_ids),
+                AssessmentSession.status == "completed",
+            )
+            .scalar()
+        )
+        sessions_active = (
+            db.query(func.count(AssessmentSession.id))
+            .filter(
+                AssessmentSession.student_id.in_(student_ids),
+                AssessmentSession.status == "active",
+            )
+            .scalar()
+        )
+
     return {
-        "students": db.query(func.count(User.id)).filter(User.role == "student").scalar(),
+        "students": len(student_ids),
         "concepts": db.query(func.count(Concept.id)).scalar(),
         "questions_total": db.query(func.count(Question.id)).scalar(),
         "questions_pending_approval": db.query(func.count(Question.id)).filter(Question.approval_status == "pending").scalar(),
-        "sessions_total": db.query(func.count(AssessmentSession.id)).scalar(),
-        "sessions_active": db.query(func.count(AssessmentSession.id)).filter(AssessmentSession.status == "active").scalar(),
+        "sessions_total": sessions_total,
+        "sessions_active": sessions_active,
         "ai_cost_usd": float(db.query(func.coalesce(func.sum(AIUsageLog.cost_usd), 0.0)).scalar() or 0.0),
         "ai_calls": db.query(func.count(AIUsageLog.id)).scalar(),
     }
+
+
+def _ensure_student_visible(db: Session, user: User, student: User) -> None:
+    """دبیر فقط به دانش‌آموزانِ کلاس‌های تخصیص‌یافته دسترسی دارد."""
+    if not _is_teacher(user):
+        return
+    visible = (
+        _scoped_students_query(db, user)
+        .filter(User.id == student.id)
+        .first()
+    )
+    if visible is None:
+        raise HTTPException(status_code=403, detail="این دانش‌آموز در کلاس‌های شما نیست.")
 
 
 @router.get("/students/{student_id}/reports")
@@ -78,6 +162,7 @@ def student_reports(
     student = db.query(User).filter(User.id == student_id, User.role == "student").first()
     if student is None:
         raise HTTPException(status_code=404, detail="دانش‌آموز یافت نشد.")
+    _ensure_student_visible(db, user, student)
     sessions = (
         db.query(AssessmentSession)
         .filter(AssessmentSession.student_id == student_id)
@@ -113,6 +198,10 @@ def student_report_detail(
     db: Session = Depends(get_db),
     user: User = Depends(require_roles("teacher", "admin", "school_staff")),
 ):
+    student = db.query(User).filter(User.id == student_id, User.role == "student").first()
+    if student is None:
+        raise HTTPException(status_code=404, detail="دانش‌آموز یافت نشد.")
+    _ensure_student_visible(db, user, student)
     session = (
         db.query(AssessmentSession)
         .filter(AssessmentSession.id == session_id, AssessmentSession.student_id == student_id)
@@ -138,10 +227,11 @@ def student_report_detail(
 @router.get("/students")
 def list_students(
     grade: Optional[int] = Query(default=None, ge=1, le=12),
+    classroom_id: Optional[str] = Query(default=None),
     db: Session = Depends(get_db),
-    user: User = Depends(require_roles("teacher", "admin", "school_staff")),
+    user: User = Depends(require_roles("teacher", "admin", "school_staff", "school_admin", "super_admin")),
 ):
-    q = db.query(User).filter(User.role == "student")
+    q = _scoped_students_query(db, user, classroom_id)
     if grade is not None:
         q = q.filter(User.grade == grade)
     students = q.order_by(User.grade, User.id).all()
@@ -212,11 +302,16 @@ def concept_detail(
 
 @router.get("/student-results")
 def student_results(
+    classroom_id: Optional[str] = Query(default=None),
     db: Session = Depends(get_db),
-    user: User = Depends(require_roles("teacher", "admin", "school_staff")),
+    user: User = Depends(require_roles("teacher", "admin", "school_staff", "school_admin", "super_admin")),
 ):
     """فهرست واقعی دانش‌آموزان + آخرین آزمونِ ثبت‌شدهٔ هر کدام + وضعیت درک (ECD)."""
-    students = db.query(User).filter(User.role == "student").order_by(User.grade, User.id).all()
+    students = (
+        _scoped_students_query(db, user, classroom_id)
+        .order_by(User.grade, User.id)
+        .all()
+    )
     cutoff = datetime.utcnow() - timedelta(days=30)
 
     rows = []
@@ -365,8 +460,8 @@ class SubjectConfigItem(BaseModel):
     subject: str = Field(min_length=1, max_length=40)
     count: int = Field(default=2, ge=1, le=20)
     difficulty: str = Field(default="متوسط", max_length=30)
-    subTopics: list[str] = Field(default_factory=list, max_length=60)
-    topics: list[str] = Field(default_factory=list, max_length=60)
+    subTopics: list[str] = Field(default_factory=list, max_length=100)
+    topics: list[str] = Field(default_factory=list, max_length=100)
 
 
 class GenerateExamPreviewRequest(BaseModel):
@@ -374,7 +469,8 @@ class GenerateExamPreviewRequest(BaseModel):
     grade: str = Field(pattern="^(10|11|12|comprehensive)$")
     subjects: list[str] = Field(default_factory=list, max_length=10)
     subject_configs: Optional[list[SubjectConfigItem]] = Field(default=None)
-    subTopics: list[str] = Field(default_factory=list, max_length=120)
+    # سقف ۴۴۰ = کل مفاهیم درخت رسمی ۱۴۰۵؛ حالت جامعِ همهٔ درس‌ها هم جا می‌شود
+    subTopics: list[str] = Field(default_factory=list, max_length=440)
     ai_ratio: Optional[int] = Field(default=None, ge=0, le=100)
     ai_percentage: int = Field(default=100, ge=0, le=100)
     topic: Optional[str] = Field(default=None, max_length=300)
@@ -384,10 +480,6 @@ class GenerateExamPreviewRequest(BaseModel):
     custom_prompt: str = Field(default="", max_length=600)
 
 
-def _extract_json_array(raw: str):
-    return extract_json_array(raw or "")
-
-
 _LETTER_TO_INDEX = {"A": 1, "B": 2, "C": 3, "D": 4, "الف": 1, "ب": 2, "ج": 3, "د": 4}
 
 
@@ -395,19 +487,31 @@ def _validate_preview_questions(data) -> list[dict]:
     if not isinstance(data, list):
         raise ValueError("خروجی مدل آرایه نیست")
     clean: list[dict] = []
-    for item in data:
+    rejected: list[str] = []
+    for idx, item in enumerate(data):
         if not isinstance(item, dict):
+            rejected.append(f"#{idx}: نوع نامعتبر ({type(item).__name__})")
             continue
         text = str(item.get("text") or "").strip()
         options = [str(o).strip() for o in (item.get("options") or [])][:4]
-        if not text or len(options) != 4 or any(not o for o in options):
+        if not text:
+            rejected.append(f"#{idx}: متن سؤال خالی است")
             continue
-        ca = item.get("correct_answer")
+        if len(options) != 4 or any(not o for o in options):
+            rejected.append(f"#{idx}: گزینه‌ها باید دقیقاً ۴ مورد غیرخالی باشند (دریافت: {len(options)})")
+            continue
+        raw_ca = item.get("correct_answer")
+        # برخی مدل‌ها مقدار را رشتهٔ حاویِ ارقام فارسی برمی‌گردانند («۲»).
+        raw_ca_latin = normalize_structural_digits(str(raw_ca).strip())
         try:
-            ca = int(str(ca).strip())
+            ca = int(raw_ca_latin)
         except (TypeError, ValueError):
-            ca = _LETTER_TO_INDEX.get(str(ca).strip().upper(), 0)
+            ca = _LETTER_TO_INDEX.get(raw_ca_latin.upper(), 0)
+        # برخی مدل‌ها ایندکس صفرمبنا (۰..۳) برمی‌گردانند؛ ۰ یعنی گزینهٔ اول.
+        if ca == 0 and raw_ca_latin in ("0", "۰"):
+            ca = 1
         if not 1 <= ca <= 4:
+            rejected.append(f"#{idx}: correct_answer نامعتبر ({raw_ca!r})")
             continue
         tag = to_persian_numbers(str(item.get("source_tag") or "").strip()[:60] or "تألیفی AI")
         explanation = to_persian_numbers(str(item.get("explanation") or "").strip())
@@ -430,6 +534,19 @@ def _validate_preview_questions(data) -> list[dict]:
                 "diagram_svg": diagram_svg,
             }
         )
+    # لاگ کردن تعداد سؤال‌های معتبر/ردشده و دلیلِ رد شدن‌ها برای عیب‌یابی
+    if rejected:
+        logger.warning(
+            "[_validate_preview_questions] %d سؤال رد شد: %s",
+            len(rejected),
+            "؛ ".join(rejected[:10]),
+        )
+        print(f"[DEBUG EXAM PREVIEW] سؤالات ردشده: {'؛ '.join(rejected[:10])}")
+    logger.info(
+        "[_validate_preview_questions] معتبر: %d از %d",
+        len(clean),
+        len(data) if isinstance(data, list) else -1,
+    )
     return clean
 
 
@@ -438,7 +555,19 @@ async def generate_exam_preview(
     payload: GenerateExamPreviewRequest,
     user: User = Depends(require_roles("teacher", "admin", "school_staff")),
 ):
-    slug_map = SUBJECT_SLUGS[payload.field][payload.grade]
+    print(
+        "[DEBUG EXAM PREVIEW] payload: "
+        f"field={payload.field!r} grade={payload.grade!r} subjects={payload.subjects!r} "
+        f"subject_configs={[c.model_dump() for c in payload.subject_configs] if payload.subject_configs else None!r} "
+        f"count={payload.count!r} ai_ratio={payload.ai_ratio!r} difficulty={payload.difficulty!r} "
+        f"question_type={payload.question_type!r} subTopics={payload.subTopics!r}"
+    )
+    slug_map = SUBJECT_SLUGS.get(payload.field, {}).get(payload.grade)
+    if not slug_map:
+        raise HTTPException(
+            status_code=422,
+            detail=f"رشته یا پایه نامعتبر است (field={payload.field}, grade={payload.grade}).",
+        )
     raw_subjects = list(payload.subjects or [])
     if payload.subject_configs:
         for cfg in payload.subject_configs:
@@ -509,21 +638,31 @@ async def generate_exam_preview(
         custom_prompt=(payload.custom_prompt or "").strip() or "—",
     )
 
-    questions, provider_exc = await generate_exam_questions(
-        prompt,
-        validator_fn=_validate_preview_questions,
-        temperature=0.8,
-    )
+    try:
+        questions, provider_exc = await generate_exam_questions(
+            prompt,
+            validator_fn=_validate_preview_questions,
+            temperature=0.8,
+            expected_count=effective_count,
+        )
+    except Exception as e:
+        import traceback
+
+        traceback.print_exc()
+        print(f"DEBUG EXAM PREVIEW ERROR: {str(e)}")
+        raise HTTPException(status_code=400, detail=f"خطای واقعی: {str(e)}")
+
     if provider_exc is not None and not questions:
+        print(f"DEBUG EXAM PREVIEW ERROR: {provider_exc.__class__.__name__}: {provider_exc}")
         raise HTTPException(
             status_code=502,
-            detail=f"ارتباط با مدل هوش مصنوعی برقرار نشد: {provider_exc.__class__.__name__}",
+            detail=f"تولید سؤال با هوش مصنوعی ناموفق بود: {provider_exc}",
         )
 
     if not questions:
         raise HTTPException(
             status_code=400,
-            detail="مدل هوش مصنوعی پاسخ نامعتبری داد. لطفاً دوباره تلاش کنید",
+            detail="مدل هوش مصنوعی پاسخ نامعتبری داد (هیچ سؤال معتبری در خروجی نبود). لطفاً دوباره تلاش کنید",
         )
 
     return {
@@ -565,36 +704,31 @@ class KonkurQuestion(BaseModel):
     diagram_svg: Optional[str] = Field(default=None, max_length=20000)
 
 
-class GenerateExamPdfRequest(BaseModel):
-    title: str = Field(default="", max_length=140)
-    school_name: str = Field(default="مدرسهٔ نمونه", max_length=140)
+class SaveExamQuestionsRequest(BaseModel):
+    """ثبتِ سؤال‌های تأییدشدهٔ آزمون در بانکِ دائمی.
+
+    برگهٔ امتحانی خودش با چاپِ استانداردِ مرورگر (window.print) ساخته می‌شود؛
+    سرور فقط بانکِ سؤال را به‌روز می‌کند و هیچ PDFی تولید نمی‌کند.
+    """
+
     grade: str = Field(default="comprehensive", pattern="^(10|11|12|comprehensive)$")
     major: str = Field(default="", max_length=80)
-    subject_label: str = Field(default="", max_length=120)
-    topic: str = Field(default="", max_length=140)
-    duration_minutes: int = Field(default=90, ge=10, le=240)
-    difficulty: str = Field(default="medium", pattern="^(easy|medium|hard|challenging|konkuri|آسان|متوسط|سخت|کنکوری)$")
     questions: list[KonkurQuestion] = Field(min_length=1, max_length=120)
 
 
-@router.post("/generate-exam-pdf")
-def generate_exam_pdf(
-    payload: GenerateExamPdfRequest,
+@router.post("/save-exam-questions")
+def save_exam_questions(
+    payload: SaveExamQuestionsRequest,
+    db: Session = Depends(get_db),
     user: User = Depends(require_roles("teacher", "admin", "school_staff")),
 ):
-    """PDF نهایی کنکوری از لیستِ تأییدشدهٔ سؤال‌ها — تگِ منبع مطلقاً چاپ نمی‌شود."""
-    school_name = (payload.school_name or "").strip() or "مدرسهٔ نمونه"
-    title = (payload.title or "").strip() or "آزمون کنکوری — فهم‌یار"
+    """سؤال‌های تأییدشدهٔ آزمون‌ساز را در بانکِ دائمیِ سؤال ثبت می‌کند."""
     major = (payload.major or "").strip()
-    subject_label = (payload.subject_label or "").strip() or "کنکور"
-    topic = (payload.topic or "").strip()
-
     questions = []
     for i, q in enumerate(payload.questions, start=1):
         questions.append(
             {
                 "order": i,
-                # فرمول‌های LaTeX دست‌نخورده می‌مانند تا در PDF به تصویر واقعی رندر شوند
                 "text": (q.text or "").strip(),
                 "options": [str(o).strip() for o in q.options],
                 "correct_answer": int(q.correct_answer),
@@ -605,41 +739,22 @@ def generate_exam_pdf(
             }
         )
 
-    # رندر با مرورگر: همان کامپوننت‌های پیش‌نمایش، سپس بسته‌بندیِ تصویرها به PDF.
-    # امضای فراخوانی نسبت به موتور قدیم تفاوتی ندارد.
     try:
-        pdf_bytes = build_exam_pdf_browser(
-            school_name=school_name,
-            title=title,
-            questions=questions,
-            duration_minutes=payload.duration_minutes,
-            difficulty=payload.difficulty,
-            grade=payload.grade,
-            major=major,
-            subject_label=subject_label,
-            topic=topic,
+        try:
+            grade_val = int(payload.grade)
+        except (TypeError, ValueError):
+            grade_val = None
+        saved = add_konkur_questions(
+            db, questions, grade=grade_val, field=major or None, author=user
         )
-    except BrowserRenderError as exc:
-        # noqa: the message is written for an operator, not the end user, and is
-        # logged in full so a 503 in production is diagnosable from the logs
-        logger.error(
-            "exam pdf render failed (reason=%s): %s", exc.reason, exc, exc_info=True
-        )
+        db.commit()
+    except Exception as exc:  # noqa: BLE001
+        db.rollback()
+        logger.error("save-exam-questions failed: %s", exc, exc_info=True)
         raise HTTPException(
-            status_code=503,
-            detail={
-                "message": f"ساخت PDF با موتور مرورگری ممکن نشد: {exc}",
-                "reason": exc.reason,
-            },
-            headers={"Retry-After": "5"},
+            status_code=500,
+            detail="ثبتِ سؤال‌ها در بانکِ آزمون ممکن نشد؛ دوباره تلاش کنید.",
         ) from exc
 
-    filename = "fahmyar-konkur-exam.pdf"
-    headers = {
-        "Content-Disposition": f"attachment; filename=\"{filename}\"; filename*=UTF-8''{quote('آزمون-کنکوری-فهم‌یار.pdf')}",
-        "Content-Length": str(len(pdf_bytes)),
-        "X-Exam-Total-Questions": str(len(questions)),
-        "X-Exam-Difficulty": {"آسان": "easy", "متوسط": "medium", "سخت": "hard", "کنکوری": "challenging"}.get(payload.difficulty, payload.difficulty.encode("ascii", "ignore").decode("ascii") or "medium"),
-    }
-    return StreamingResponse(iter([pdf_bytes]), media_type="application/pdf", headers=headers)
+    return {"saved": saved}
 

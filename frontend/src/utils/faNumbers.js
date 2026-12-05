@@ -52,8 +52,10 @@ export const subjectFa = (s) => {
 export const subjectLabel = (row) =>
   subjectFa(row?.subject_label ?? row?.subject ?? '')
 
-
-/** گزینه‌های رسمیِ درس برای انتخاب‌گرها (اسلاگِ بک‌اند + برچسب فارسی). */
+/**
+ * فهرستِ رسمیِ دروس (اسلاگِ بک‌اند + برچسب فارسی) — قراردادِ UI فاز ۴۴؛
+ * نگهبانِ این قرارداد تستِ `test_subject_options_are_official_and_translated` است.
+ */
 export const SUBJECT_OPTIONS = [
   { value: 'math', label: 'ریاضی' },
   { value: 'calculus', label: 'حسابان' },

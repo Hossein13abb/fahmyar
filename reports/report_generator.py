@@ -196,6 +196,8 @@ def _report_from_persisted_evaluation(
             "question_text": entry.get("question_text") or "",
             "response": entry.get("response") or "",
             "options": entry.get("options") or [],
+            # شکلِ وکتوری — سشن‌های قدیمی این کلید را ندارند (None، بدونِ خطا).
+            "figure_svg": entry.get("diagram_svg"),
             "selected_option_index": entry.get("selected_option_index"),
             "needs_teacher_review": bool(record.get("needs_teacher_review", False)),
         })

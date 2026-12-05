@@ -26,8 +26,9 @@ class Settings:
     OPENROUTER_MODEL: str = os.getenv("OPENROUTER_MODEL", "nvidia/nemotron-3.5-super-vl:free")
     # مدلِ اختصاصیِ زنجیرهٔ فهم‌سنجی (تولیدِ ۵ مرحله + تحلیلِ مقایسه‌ای + بازپرسی).
     # این یک تنظیمِ مستقل است، نه تکرارِ OPENROUTER_MODEL: OPENROUTER_MODEL برای
-    # بقیهٔ وظایف (تولیدِ پیش‌نمایشِ کنکور، گراف، ...) به کار می‌رود و این یکی
-    # فقط مسیرِ ارزیابی را می‌گیرد. اگر خالی باشد، به OPENROUTER_MODEL برمی‌گردد.
+    # بقیهٔ وظایف به کار می‌رود و این یکی فقط مسیرِ ارزیابی را می‌گیرد.
+    # نکته: پینِ نهاییِ هر وظیفه در ai/model_abstraction.py (_TASK_PINNED_MODEL)
+    # نگه داشته می‌شود؛ این مقدار فقط سازگاریِ محیطی (env) را حفظ می‌کند.
     OPENROUTER_ASSESSMENT_MODEL: str = os.getenv(
         "OPENROUTER_ASSESSMENT_MODEL", "deepseek/deepseek-v4.1-flash-1017"
     )

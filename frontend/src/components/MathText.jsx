@@ -1,4 +1,3 @@
-import React from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkMath from 'remark-math'
 import rehypeKatex from 'rehype-katex'
@@ -8,6 +7,15 @@ export default function MathText({ content, className = '' }) {
   if (content === null || content === undefined || content === '') return null
 
   let text = String(content)
+
+  // نرمال‌سازی شکستِ خطِ خام: مدل‌ها گاهی «\n» یا «\\n» را به‌صورت رشتهٔ واقعی
+  // (نه اینتر) برمی‌گردانند و گزاره‌های (آ)، (ب)، (پ) و (ت) به هم می‌چسبند.
+  // هر دو شکل به اینترِ واقعی تبدیل می‌شوند؛ نگهبانِ (?![a-zA-Z]) مانع
+  // خراب‌شدن دستورهای لاتکِ آغازشده با n (مانند \neq یا \nabla) می‌شود.
+  text = text
+    .replace(/\r\n/g, '\n')
+    .replace(/\\\\n/g, '\n')
+    .replace(/\\n(?![a-zA-Z])/g, '\n')
 
   // احیای کاراکترهای کنترلی احتمالی (\b و \f)
   text = text.replace(/\x08/g, '\\b').replace(/\x0c/g, '\\f')
@@ -29,7 +37,7 @@ export default function MathText({ content, className = '' }) {
 
   // Auto-add backslashes if AI generated unescaped commands like sqrt{...}, vec{...}, theta, cos^{-1}
   text = text.replace(
-    /(?<!\\)\b(sqrt|vec|frac|theta|alpha|beta|pi|cos|sin|tan|deg|circ)\b/g,
+    /(?<!\\)\b(sqrt|vec|frac|theta|alpha|beta|pi|cos|sin|tan|deg|circ|parallel|perp|cdot|times|angle|triangle|overline)\b/g,
     '\\$1',
   )
   text = text.replace(
@@ -46,7 +54,16 @@ export default function MathText({ content, className = '' }) {
     .map((part) => {
       if (part.startsWith('$') && part.endsWith('$')) {
         const inner = part.slice(1, -1).trim()
-        return inner ? `$${inner}$` : ''
+        if (!inner) return ''
+        // KaTeX با ارقام فارسی/عربی فرمول نمی‌سازد؛ درونِ فرمول لاتین می‌شوند
+        const math = inner
+          .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 1776))
+          .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 1632))
+        // اگر دلار دورِ متنِ فارسیِ خالص (بدونِ هیچ دستورِ لاتک) افتاده باشد،
+        // KaTeX خطا می‌دهد و همان علامت‌های دلار خام دیده می‌شود؛ دلارها را
+        // بردار تا متنِ ساده روان رندر شود.
+        if (!math.includes('\\') && /[\u0600-\u06FF]/.test(math)) return math
+        return `$${math}$`
       }
       let s = part
       s = s.replace(
@@ -57,8 +74,9 @@ export default function MathText({ content, className = '' }) {
         /\\(?:cos|sin|tan)\s*\^\s*\{-?[0-9۰-۹]+\}\s*(?:\\left)?\([^()]+?\)/g,
         (m) => `$${m}$`,
       )
-      s = s.replace(/\\frac\s*\{[^{}]*\}\s*\{[^{}]*\}/g, (m) => `$${m}$`)
-      s = s.replace(/\\sqrt\s*(?:\[[^\[\]]*\])?\s*\{[^{}]*\}/g, (m) => `$${m}$`)
+      s = s.replace(/\\frac\s*\{(?:[^{}]|\{[^{}]*\})*\}\s*\{(?:[^{}]|\{[^{}]*\})*\}/g, (m) => `$${m}$`)
+      s = s.replace(/\\sqrt\s*(?:\[[^\[\]]*\])?\s*\{(?:[^{}]|\{[^{}]*\})*\}/g, (m) => `$${m}$`)
+      s = s.replace(/\\(?:parallel|perp|cdot|times|angle|triangle)\b/g, (m) => `$${m}$`)
       s = s.replace(
         /\\vec\s*\{[^{}]*\}(?:_\s*\{?[0-9۰-۹a-zA-Z]+\}?)?/g,
         (m) => `$${m}$`,
@@ -82,7 +100,7 @@ export default function MathText({ content, className = '' }) {
     // جابه‌جا دیده می‌شوند.
     <div
       dir="auto"
-      className={`math-text-container font-vazirmatn inline-block ${className}`.trim()}
+      className={`math-text-container font-vazirmatn inline-block whitespace-pre-line leading-relaxed ${className}`.trim()}
     >
       <ReactMarkdown
         remarkPlugins={[remarkMath]}

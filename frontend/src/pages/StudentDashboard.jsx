@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   Sparkles,
@@ -11,7 +11,6 @@ import {
   GitBranch,
   ArrowLeft,
   Loader2,
-  Info,
   Waypoints,
   HeartHandshake,
   SearchCheck,
@@ -23,16 +22,19 @@ import {
   ScrollText,
   CalendarDays,
   History,
-  BrainCircuit,
   Fingerprint,
   ClipboardList,
   BadgeCheck,
   Send,
   AlertTriangle,
+  School,
+  KeyRound,
+  CheckCircle2,
+  Clock3,
+  X,
 } from 'lucide-react'
 import client, { friendlyError } from '../api/client'
 import { useAuth } from '../context/AuthContext'
-import LoadingSpinner from '../components/LoadingSpinner'
 import CustomDropdown from '../components/CustomDropdown'
 import CurriculumCascader from '../components/CurriculumCascader'
 import { TOTAL_CONCEPTS } from '../lib/curriculum/iranHighSchoolCurriculum'
@@ -44,6 +46,7 @@ const SUBJECTS = [
   { value: 'chemistry', label: 'شیمی', Icon: FlaskConical },
 ]
 const GRADES = [10, 11, 12]
+const MAJOR_FA = { math: 'ریاضی', empirical: 'تجربی' }
 
 // برچسب‌های فارسی برای تگ‌های رفتاری/شناختیِ مفاهیم (هیچ انگلیسی‌ای در UI دیده نمی‌شود)
 const tagMap = {
@@ -74,7 +77,7 @@ const TIER_FA = {
   remedial: 'نیاز به بازسازی',
   insufficient: 'شواهد ناکافی',
   MASTERED: 'تسلط کامل',
-  ILLUSION_OF_COMPETENCE: 'توهمِ دانایی',
+  ILLUSION_OF_COMPETENCE: 'تست موفق، استدلال در حال رشد',
   JARGON_DEPENDENT: 'وابسته به اصطلاح',
   PARTIAL_FRAGMENTED: 'تکه‌تکه اما امیدبخش',
   UNSTRUCTURED: 'بی‌ساختار',
@@ -97,8 +100,57 @@ const HOW_STEPS = [
   { Icon: Map, title: '۳. کارنامهٔ اشعهٔ ایکس', text: 'شکارِ تناقض میان پاسخ‌ها، گره‌های کلیدیِ یادگیری و راهکارِ کیفی.' },
 ]
 
+// تمِ رنگی و آیکونیِ هر درس — کارت‌های آزمون را زنده و متمایز می‌کند
+const SUBJECT_THEME = {
+  math: { Icon: Sigma, grad: 'from-indigo-500 to-blue-600', chip: 'bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200' },
+  mathematics: { Icon: Sigma, grad: 'from-indigo-500 to-blue-600', chip: 'bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200' },
+  calculus: { Icon: Sigma, grad: 'from-indigo-500 to-blue-600', chip: 'bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200' },
+  geometry: { Icon: Compass, grad: 'from-blue-500 to-indigo-600', chip: 'bg-blue-50 text-blue-700 ring-1 ring-blue-200' },
+  discrete: { Icon: Sigma, grad: 'from-violet-500 to-indigo-600', chip: 'bg-violet-50 text-violet-700 ring-1 ring-violet-200' },
+  statistics: { Icon: Sigma, grad: 'from-sky-500 to-indigo-500', chip: 'bg-sky-50 text-sky-700 ring-1 ring-sky-200' },
+  physics: { Icon: Atom, grad: 'from-sky-500 to-cyan-600', chip: 'bg-sky-50 text-sky-700 ring-1 ring-sky-200' },
+  chemistry: { Icon: FlaskConical, grad: 'from-amber-500 to-orange-600', chip: 'bg-amber-50 text-amber-700 ring-1 ring-amber-200' },
+  biology: { Icon: Microscope, grad: 'from-emerald-500 to-teal-600', chip: 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200' },
+  experimental: { Icon: Microscope, grad: 'from-emerald-500 to-teal-600', chip: 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200' },
+  literature: { Icon: BookOpen, grad: 'from-rose-500 to-pink-600', chip: 'bg-rose-50 text-rose-700 ring-1 ring-rose-200' },
+  english: { Icon: BookOpen, grad: 'from-fuchsia-500 to-pink-600', chip: 'bg-fuchsia-50 text-fuchsia-700 ring-1 ring-fuchsia-200' },
+  arabic: { Icon: BookOpen, grad: 'from-violet-500 to-purple-600', chip: 'bg-violet-50 text-violet-700 ring-1 ring-violet-200' },
+}
+const DEFAULT_SUBJECT_THEME = { Icon: ClipboardList, grad: 'from-emerald-500 to-teal-600', chip: 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200' }
+const examTheme = (subject) => {
+  const key = String(subject ?? '').toLowerCase().replace(/_/g, '-').split('-')[0]
+  return SUBJECT_THEME[key] ?? DEFAULT_SUBJECT_THEME
+}
+
+/** حلقهٔ امتیاز — امتیازِ آزمونِ داده‌شده را به‌صورت بصری و زنده نشان می‌دهد. */
+function ScoreRing({ value = 0, size = 46 }) {
+  const pct = Math.max(0, Math.min(100, Math.round(Number(value) || 0)))
+  const r = (size - 7) / 2
+  const circ = 2 * Math.PI * r
+  const offset = circ - (pct / 100) * circ
+  return (
+    <span className="relative inline-grid shrink-0 place-items-center" style={{ width: size, height: size }}>
+      <svg width={size} height={size} className="-rotate-90" aria-hidden>
+        <circle cx={size / 2} cy={size / 2} r={r} fill="none" strokeWidth="5" className="stroke-emerald-100" />
+        <circle
+          cx={size / 2}
+          cy={size / 2}
+          r={r}
+          fill="none"
+          strokeWidth="5"
+          strokeLinecap="round"
+          strokeDasharray={circ}
+          strokeDashoffset={offset}
+          className="stroke-emerald-500 transition-[stroke-dashoffset] duration-700"
+        />
+      </svg>
+      <span className="absolute text-[11px] font-black text-emerald-800">{toFarsiNumber(pct)}</span>
+    </span>
+  )
+}
+
 export default function StudentDashboard() {
-  const { user } = useAuth()
+  const { user, token, persist } = useAuth()
   const navigate = useNavigate()
 
   const [tab, setTab] = useState('topic') // topic | wrong_answer
@@ -123,8 +175,93 @@ export default function StudentDashboard() {
   const [assignedError, setAssignedError] = useState('')
   const [startingAssignment, setStartingAssignment] = useState('')
   const [onlineExams, setOnlineExams] = useState([])
+  const [examsLoading, setExamsLoading] = useState(true)
   const [historyError, setHistoryError] = useState('')
   const [started, setStarted] = useState(false) // false = صفحهٔ خوش‌آمد، true = جریان فهم‌سنجی
+  // نشانگرِ بخشِ «مفهوم را انتخاب کن» برای اسکرولِ نرم پس از شروع
+  const conceptSelectorRef = useRef(null)
+
+  // ── عضویت در کلاس درس (چندمستأجری) ──
+  const [enrollment, setEnrollment] = useState(null)
+  const [enrollmentLoading, setEnrollmentLoading] = useState(true)
+  const [joinCode, setJoinCode] = useState('')
+  const [joining, setJoining] = useState(false)
+  const [joinError, setJoinError] = useState('')
+  const [joinCelebration, setJoinCelebration] = useState('')
+  const [changingClass, setChangingClass] = useState(false)
+
+  // پس از شروعِ فهم‌سنجی، صفحه به‌آرامی به انتخاب‌گرِ مفهوم می‌رود تا
+  // کاربر مستقیم روی گامِ ۱ (رشته و پایه) قرار بگیرد و دستی اسکرول نکند.
+  useEffect(() => {
+    if (!started || tab !== 'topic') return undefined
+    const timer = setTimeout(() => {
+      conceptSelectorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    }, 120)
+    return () => clearTimeout(timer)
+  }, [started, tab])
+
+  // وضعیتِ عضویت در کلاس (از سمتِ سرور؛ منبعِ اصلیِ حقیقت)
+  useEffect(() => {
+    let alive = true
+    client
+      .get('/api/student/classroom')
+      .then(({ data }) => alive && setEnrollment(data?.enrolled ? data : false))
+      .catch(() => alive && setEnrollment(false))
+      .finally(() => alive && setEnrollmentLoading(false))
+    return () => {
+      alive = false
+    }
+  }, [])
+
+  // پاک‌شدنِ خودکارِ توستِ موفقیت
+  useEffect(() => {
+    if (!joinCelebration) return undefined
+    const timer = setTimeout(() => setJoinCelebration(''), 7000)
+    return () => clearTimeout(timer)
+  }, [joinCelebration])
+
+  const submitJoinCode = async (event) => {
+    event?.preventDefault?.()
+    const code = joinCode.trim().toUpperCase()
+    setJoinError('')
+    if (code.length !== 6) {
+      setJoinError('کد عضویت باید دقیقاً ۶ کاراکتر باشد.')
+      return
+    }
+    setJoining(true)
+    try {
+      const { data } = await client.post('/api/student/join-classroom', { join_code: code })
+      if (token) {
+        persist(token, {
+          ...user,
+          school_id: data?.school_id ?? user?.school_id,
+          classroom_id: data?.classroom_id ?? user?.classroom_id,
+          grade: data?.grade ?? user?.grade,
+        })
+      }
+      setEnrollment({
+        enrolled: true,
+        school_id: data?.school_id,
+        classroom_id: data?.classroom_id,
+        school_name: data?.school_name || '',
+        classroom_name: data?.classroom_name || '',
+        grade: data?.grade,
+        major: data?.major,
+      })
+      setJoinCode('')
+      setChangingClass(false)
+      setJoinCelebration(
+        `به کلاس «${data?.classroom_name || ''}» پیوستی! 🎉 فهم‌سنجی‌ها و آزمون‌های کلاس به‌روز شد.`,
+      )
+      loadOnlineExams()
+      loadAssigned()
+    } catch (err) {
+      setJoinError(friendlyError(err))
+    } finally {
+      setJoining(false)
+    }
+  }
+
   // بارگذاری مفاهیم مسیر A
   useEffect(() => {
     let alive = true
@@ -165,34 +302,41 @@ export default function StudentDashboard() {
   }, [])
 
   // ── فهم‌سنجی‌های ارجاع‌شده توسط دبیر ──
-  useEffect(() => {
-    let alive = true
+  const loadAssigned = useCallback(async () => {
     setAssignedError('')
-    client
-      .get('/api/student/assigned-diagnostics')
-      .then(({ data }) => {
-        if (!alive) return
-        setAssigned({
-          pending: Array.isArray(data?.pending) ? data.pending : [],
-          completed: Array.isArray(data?.completed) ? data.completed : [],
-        })
+    try {
+      const { data } = await client.get('/api/student/assigned-diagnostics')
+      setAssigned({
+        pending: Array.isArray(data?.pending) ? data.pending : [],
+        completed: Array.isArray(data?.completed) ? data.completed : [],
       })
-      .catch((err) => alive && setAssignedError(friendlyError(err)))
-    return () => {
-      alive = false
+    } catch (err) {
+      setAssignedError(friendlyError(err))
     }
   }, [])
 
   useEffect(() => {
-    let alive = true
-    client
-      .get('/api/exams')
-      .then(({ data }) => alive && setOnlineExams(Array.isArray(data?.exams) ? data.exams : []))
-      .catch(() => alive && setOnlineExams([]))
-    return () => {
-      alive = false
+    loadAssigned()
+  }, [loadAssigned])
+
+  const loadOnlineExams = useCallback(async () => {
+    try {
+      const { data } = await client.get('/api/exams')
+      setOnlineExams(Array.isArray(data?.exams) ? data.exams : [])
+    } catch {
+      setOnlineExams([])
+    } finally {
+      setExamsLoading(false)
     }
   }, [])
+
+  useEffect(() => {
+    loadOnlineExams()
+    // آزمونی که معلم همین حالا ساخته باید بدونِ رفرش دیده شود.
+    const onFocus = () => loadOnlineExams()
+    window.addEventListener('focus', onFocus)
+    return () => window.removeEventListener('focus', onFocus)
+  }, [loadOnlineExams])
 
   const assignedBySession = useMemo(() => {
     const map = {}
@@ -289,7 +433,7 @@ export default function StudentDashboard() {
       //
       // ``concept_id`` دیگر اجباری نیست: اگر مفهوم در بانکِ ۱۶تایی باشد،
       // بک‌اند خودش با (subject, grade, name) منطبقش می‌کند؛ اگر نباشد،
-      // از عنوان‌های رسمیِ همین درخت می‌سازدش. نتیجه: هر ۲۶۳ مفهومِ درخت
+      // از عنوان‌های رسمیِ همین درخت می‌سازدش. نتیجه: هر ۴۳۲ ریزمفهومِ درخت
       // قابلِ انتخاب‌اند، نه فقط آن ۱۶ تا.
       const { data } = await client.post(
         '/api/assess/start',
@@ -306,6 +450,8 @@ export default function StudentDashboard() {
             chapterTitle: curriculumSelection.chapterTitle,
             conceptId: curriculumSelection.conceptId,
             conceptTitle: curriculumSelection.conceptTitle,
+            focusPoints: curriculumSelection.focusPoints || [],
+            guardrails: curriculumSelection.guardrails || [],
           },
         },
         { timeout: 240000 },
@@ -365,40 +511,190 @@ export default function StudentDashboard() {
   return (
     <div className="animate-fade-up space-y-6">
       {/* ── هدر داشبورد دانش‌آموز ── */}
-      <header className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200/70 bg-white px-5 py-3 shadow-soft">
-        <div className="flex items-center gap-3">
-          <span className="rounded-2xl bg-emerald-50 p-2.5 ring-1 ring-emerald-100">
-            <GraduationCap className="h-5 w-5 text-emerald-700" />
+      <header className="relative z-10 flex flex-wrap items-center justify-between gap-3 overflow-hidden rounded-3xl border border-white/70 bg-white/70 px-4 py-3 shadow-panel backdrop-blur">
+        <div aria-hidden className="pointer-events-none absolute -right-10 -top-10 h-24 w-24 rounded-full bg-emerald-200/40 blur-2xl" />
+        <div className="relative flex items-center gap-3">
+          <span className="relative grid h-11 w-11 place-items-center rounded-2xl bg-gradient-to-br from-emerald-500 to-teal-600 text-white shadow-glow">
+            <GraduationCap className="h-5 w-5" />
+            <Sparkles className="absolute -right-1.5 -top-1.5 h-4 w-4 rounded-full bg-amber-300 p-0.5 text-amber-900 ring-2 ring-white" />
           </span>
           <div>
-            <p className="text-[13px] font-black text-slate-800">پنل دانش‌آموز</p>
-            <p className="text-[10px] font-medium text-slate-400">{user?.full_name || user?.username}</p>
+            <p className="text-[14px] font-black text-slate-800">
+              سلام {user?.full_name || user?.username} 👋
+            </p>
+            <p className="text-[10.5px] font-medium text-slate-400">پنل دانش‌آموز · {today}</p>
           </div>
+        </div>
+        <div className="relative flex flex-wrap items-center gap-2">
+          {enrollment?.enrolled && !changingClass && (
+            <button
+              type="button"
+              onClick={() => {
+                setChangingClass(true)
+                setJoinError('')
+              }}
+              title="تغییر کلاس درس"
+              className="group inline-flex items-center gap-2 rounded-full border border-emerald-200 bg-gradient-to-l from-emerald-50 to-white px-2.5 py-1 text-[10.5px] font-black text-emerald-900 shadow-soft transition hover:border-emerald-300 hover:shadow-panel"
+            >
+              <span className="grid h-5 w-5 place-items-center rounded-full bg-emerald-600 text-white">
+                <School className="h-3 w-3" strokeWidth={2.2} />
+              </span>
+              <span className="max-w-[240px] truncate">
+                {enrollment.school_name} | {enrollment.classroom_name}
+                {enrollment.grade
+                  ? ` (${toFarsiNumber(enrollment.grade)} ${MAJOR_FA[enrollment.major] || ''})`
+                  : ''}
+              </span>
+              <KeyRound className="h-3.5 w-3.5 text-emerald-600 transition-transform group-hover:-rotate-12" />
+            </button>
+          )}
+          <span className="chip bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200">
+            <ClipboardList className="h-3.5 w-3.5" /> {toFarsiNumber(onlineExams.length)} آزمون
+          </span>
+          {assigned.pending.length > 0 && (
+            <span className="chip bg-amber-50 text-amber-800 ring-1 ring-amber-200">
+              <Sparkles className="h-3.5 w-3.5" /> {toFarsiNumber(assigned.pending.length)} در انتظار
+            </span>
+          )}
         </div>
       </header>
 
+      {/* ── توستِ موفقیتِ عضویت در کلاس ── */}
+      {joinCelebration && (
+        <div
+          role="status"
+          className="relative z-20 flex items-start gap-3 overflow-hidden rounded-3xl border border-emerald-300 bg-gradient-to-l from-emerald-100 via-emerald-50 to-white px-4 py-3 shadow-panel animate-fade-up"
+        >
+          <span aria-hidden className="absolute inset-y-0 right-0 w-1.5 bg-gradient-to-b from-emerald-500 to-teal-600" />
+          <span className="grid h-9 w-9 shrink-0 place-items-center rounded-2xl bg-emerald-600 text-white shadow-card">
+            <CheckCircle2 className="h-[18px] w-[18px]" />
+          </span>
+          <p className="min-w-0 flex-1 self-center pr-1 text-[12.5px] font-black leading-6 text-emerald-900">
+            {joinCelebration}
+          </p>
+          <button
+            type="button"
+            onClick={() => setJoinCelebration('')}
+            aria-label="بستن"
+            className="self-center rounded-xl p-1.5 text-emerald-700 transition hover:bg-emerald-100"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      )}
+
+      {/* ── کارتِ عضویت در کلاس درس ── */}
+      {!enrollmentLoading && (!enrollment || changingClass) && (
+        <section className="group relative overflow-hidden rounded-4xl border border-emerald-300/40 bg-gradient-to-bl from-emerald-600 via-emerald-700 to-teal-800 px-5 py-6 text-white shadow-lift sm:px-7">
+          <div aria-hidden className="pointer-events-none absolute -right-16 -top-16 h-48 w-48 animate-breathe rounded-full bg-emerald-300/30 blur-3xl" />
+          <div aria-hidden className="pointer-events-none absolute -left-16 bottom-0 h-44 w-44 animate-breathe rounded-full bg-teal-200/20 blur-3xl" style={{ animationDelay: '1.1s' }} />
+          <div className="relative flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
+            <div className="flex items-start gap-3">
+              <span className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-white/15 ring-1 ring-white/25 backdrop-blur transition-transform duration-300 group-hover:scale-105">
+                <KeyRound className="h-6 w-6 text-emerald-50" strokeWidth={1.8} />
+              </span>
+              <div className="min-w-0">
+                <h2 className="text-[17px] font-black leading-7">عضویت در کلاس درس</h2>
+                <p className="mt-1 max-w-md text-[12px] font-medium leading-6 text-emerald-50/95">
+                  کد عضویت ۶ رقمی ارائه‌شده توسط دبیر یا مدرسه را وارد کنید
+                </p>
+              </div>
+            </div>
+
+            <form onSubmit={submitJoinCode} className="flex w-full flex-col gap-2 lg:w-auto lg:min-w-[340px]">
+              <div className="flex items-stretch gap-2">
+                <input
+                  value={joinCode}
+                  onChange={(e) => {
+                    setJoinCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6))
+                    setJoinError('')
+                  }}
+                  maxLength={6}
+                  dir="ltr"
+                  autoComplete="off"
+                  spellCheck={false}
+                  aria-label="کد عضویت"
+                  placeholder="ABC123"
+                  className="min-w-0 flex-1 rounded-2xl border border-white/40 bg-white/95 px-4 py-3 text-center font-mono text-[22px] font-black tracking-[0.45em] text-emerald-900 placeholder:tracking-[0.35em] placeholder:text-slate-300 focus:border-white focus:outline-none focus:ring-4 focus:ring-white/25"
+                />
+                <button
+                  type="submit"
+                  disabled={joining || joinCode.trim().length !== 6}
+                  className="inline-flex shrink-0 items-center gap-2 rounded-2xl bg-white px-5 py-3 text-[12.5px] font-black text-emerald-800 shadow-card transition hover:bg-emerald-50 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {joining ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
+                  پیوستن به کلاس
+                </button>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {joinError ? (
+                  <span className="inline-flex items-center gap-1.5 rounded-xl bg-white/95 px-3 py-1.5 text-[11px] font-bold text-rose-700 ring-1 ring-white">
+                    <AlertTriangle className="h-3.5 w-3.5" /> {joinError}
+                  </span>
+                ) : (
+                  <span className="text-[10.5px] font-medium text-emerald-100/85">
+                    کد را از دبیر یا مدیر مدرسه‌تان بگیرید؛ حروف کوچک خودکار به بزرگ تبدیل می‌شوند.
+                  </span>
+                )}
+                {changingClass && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setChangingClass(false)
+                      setJoinError('')
+                      setJoinCode('')
+                    }}
+                    className="rounded-xl bg-white/15 px-3 py-1.5 text-[10.5px] font-black text-white ring-1 ring-white/25 transition hover:bg-white/25"
+                  >
+                    انصراف
+                  </button>
+                )}
+              </div>
+            </form>
+          </div>
+        </section>
+      )}
+
       {!started ? (
-        <section className="relative overflow-hidden rounded-3xl border border-emerald-100 bg-gradient-to-bl from-emerald-600 via-emerald-700 to-emerald-900 px-6 py-10 text-center text-white shadow-lift sm:px-10 sm:py-14">
-          <div aria-hidden className="pointer-events-none absolute -right-16 -top-16 h-64 w-64 rounded-full bg-emerald-400/20 blur-3xl" />
-          <div aria-hidden className="pointer-events-none absolute -left-16 bottom-0 h-64 w-64 rounded-full bg-teal-300/15 blur-3xl" />
+        <section className="group relative overflow-hidden rounded-4xl border border-emerald-300/30 bg-gradient-to-bl from-emerald-500 via-emerald-700 to-teal-900 px-6 py-12 text-center text-white shadow-lift sm:px-12 sm:py-16">
+          <div aria-hidden className="pointer-events-none absolute -right-24 -top-24 h-72 w-72 animate-breathe rounded-full bg-emerald-300/30 blur-3xl" />
+          <div aria-hidden className="pointer-events-none absolute -left-24 bottom-0 h-72 w-72 animate-breathe rounded-full bg-teal-200/20 blur-3xl" style={{ animationDelay: '1.2s' }} />
+          <div
+            aria-hidden
+            className="pointer-events-none absolute inset-0 opacity-[0.07]"
+            style={{ backgroundImage: 'radial-gradient(circle at 1px 1px, white 1px, transparent 0)', backgroundSize: '22px 22px' }}
+          />
           <div className="relative">
-            <span className="inline-flex rounded-3xl bg-white/10 p-4 ring-1 ring-white/20 backdrop-blur">
-              <BookOpenCheck className="h-11 w-11 text-emerald-100" strokeWidth={1.6} />
+            <span className="inline-flex items-center gap-2 rounded-full bg-white/15 px-4 py-1.5 text-[11px] font-black text-emerald-50 ring-1 ring-white/25 backdrop-blur">
+              <Sparkles className="h-3.5 w-3.5 text-amber-300" /> بدون نمره · بدون استرس · فقط برای تو
             </span>
-            <h1 className="mt-6 text-3xl font-black leading-snug sm:text-4xl">به فهم‌یار خوش آمدید</h1>
+            <div className="mx-auto mt-6 grid h-20 w-20 place-items-center rounded-[1.75rem] bg-white/10 ring-1 ring-white/25 backdrop-blur transition-transform duration-300 group-hover:scale-105">
+              <BookOpenCheck className="h-11 w-11 text-emerald-50" strokeWidth={1.6} />
+            </div>
+            <h1 className="mt-5 text-3xl font-black leading-snug sm:text-[40px]">
+              به{' '}
+              <span className="bg-gradient-to-l from-amber-200 via-white to-emerald-100 bg-clip-text text-transparent">
+                فهم‌یار
+              </span>{' '}
+              خوش آمدی
+            </h1>
             <p className="mx-auto mt-4 max-w-xl text-[15px] leading-8 text-emerald-50/95">
-              در اینجا هیچ نمره‌ای وجود ندارد و هدف فقط کشف نقاط قوت و ضعف مفهومی شماست؛
-              نه مقایسه با کسی، نه استرس.
+              اینجا هدف، کشف نقاط قوت و ضعف مفهومی توست؛ نه مقایسه با کسی، نه استرس. بیا ذهنت را به تصویر بکشیم.
             </p>
-            <div className="mx-auto mt-7 grid max-w-3xl gap-3 text-right sm:grid-cols-3">
+            <div className="mx-auto mt-8 grid max-w-3xl gap-3 text-right sm:grid-cols-3">
               {[
                 { Icon: ShieldCheck, title: 'بدون نمره، بدون رتبه', text: 'فقط شواهد کیفی از فهمیدنت ثبت می‌شود.' },
                 { Icon: Compass, title: 'دقیقاً می‌دانی کجایی', text: 'گزارش نشان می‌دهد کدام پیش‌نیاز را مرور کنی.' },
                 { Icon: HeartHandshake, title: 'فقط برای تو و معلمت', text: 'گزارش‌ها خصوصی‌اند و مقایسه‌ای در کار نیست.' },
               ].map(({ Icon, title, text }) => (
-                <div key={title} className="rounded-2xl bg-white/10 p-4 ring-1 ring-white/15 backdrop-blur">
-                  <Icon className="h-6 w-6 text-emerald-100" strokeWidth={1.8} />
-                  <p className="mt-2 text-[12px] font-black text-white">{title}</p>
+                <div
+                  key={title}
+                  className="rounded-2xl bg-white/10 p-4 ring-1 ring-white/15 backdrop-blur transition duration-300 hover:-translate-y-1 hover:bg-white/15"
+                >
+                  <span className="grid h-9 w-9 place-items-center rounded-xl bg-white/15 text-emerald-50">
+                    <Icon className="h-5 w-5" strokeWidth={1.8} />
+                  </span>
+                  <p className="mt-2.5 text-[12px] font-black text-white">{title}</p>
                   <p className="mt-1 text-[10px] leading-5 text-emerald-100/90">{text}</p>
                 </div>
               ))}
@@ -406,10 +702,14 @@ export default function StudentDashboard() {
             <button
               type="button"
               onClick={() => setStarted(true)}
-              className="mt-8 inline-flex items-center gap-3 rounded-2xl bg-white px-8 py-4 text-[16px] font-black text-emerald-800 shadow-lift transition-all duration-200 hover:-translate-y-0.5 hover:bg-emerald-50 sm:px-10"
+              className="group/cta relative mt-9 inline-flex items-center gap-3 overflow-hidden rounded-2xl bg-white px-8 py-4 text-[16px] font-black text-emerald-800 shadow-lift transition-all duration-200 hover:-translate-y-0.5 hover:bg-emerald-50 sm:px-10"
             >
-              شروع ارزیابی / فهم‌سنجی
-              <ArrowLeft className="h-6 w-6" strokeWidth={2.2} />
+              <span
+                aria-hidden
+                className="pointer-events-none absolute inset-y-0 -left-1/3 w-1/3 -translate-x-full rotate-12 bg-gradient-to-r from-transparent via-emerald-200/70 to-transparent transition-transform duration-700 group-hover/cta:translate-x-[420%]"
+              />
+              <span className="relative">شروع ارزیابی / فهم‌سنجی</span>
+              <ArrowLeft className="relative h-6 w-6 transition-transform duration-200 group-hover/cta:-translate-x-1" strokeWidth={2.2} />
             </button>
             <p className="mt-4 text-[11px] font-medium text-emerald-100/80">
               حدود ۹ سؤال تشریحی · حداکثر ۳۰ دقیقه · هر وقت خواستی می‌توانی مکث کنی
@@ -428,12 +728,13 @@ export default function StudentDashboard() {
         </button>
       </div>
       {/* ── سربرگ خوش‌آمد ── */}
-      <section className="relative overflow-hidden rounded-4xl border border-brand-100 bg-gradient-to-l from-brand-800 to-brand-700 px-6 py-6 text-brand-50 shadow-lift sm:px-8">
+      <section className="relative overflow-hidden rounded-4xl border border-brand-300/30 bg-gradient-to-l from-brand-800 via-brand-700 to-emerald-800 px-6 py-7 text-brand-50 shadow-lift sm:px-9">
         <div
           aria-hidden
           className="pointer-events-none absolute inset-0"
           style={{ background: 'radial-gradient(700px 260px at 88% -20%, rgba(253,233,200,0.35), transparent 60%)' }}
         />
+        <div aria-hidden className="pointer-events-none absolute -left-16 bottom-0 h-52 w-52 animate-breathe rounded-full bg-emerald-400/20 blur-3xl" />
         <div className="relative flex flex-wrap items-center justify-between gap-4">
           <div>
             <p className="flex items-center gap-2 text-[12px] font-bold text-brand-200">
@@ -448,8 +749,10 @@ export default function StudentDashboard() {
               در پایان، کارنامهٔ اشعهٔ ایکس با شکارِ تناقض‌های ذهنت می‌سازیم.
             </p>
           </div>
-          <div className="hidden shrink-0 flex-col items-center gap-2 rounded-3xl bg-white/10 px-6 py-4 text-center ring-1 ring-white/15 backdrop-blur md:flex">
-            <HeartHandshake className="h-9 w-9 text-amber-200" />
+          <div className="hidden shrink-0 flex-col items-center gap-2 rounded-3xl bg-white/10 px-6 py-5 text-center ring-1 ring-white/15 backdrop-blur md:flex">
+            <span className="grid h-12 w-12 place-items-center rounded-2xl bg-gradient-to-br from-amber-300 to-amber-500 text-amber-950 shadow-lg">
+              <HeartHandshake className="h-6 w-6" />
+            </span>
             <p className="text-[11px] font-bold leading-5 text-brand-100">
               زنجیرهٔ ۵ مرحله‌ای
               <br /> تحلیلِ مقایسه‌ای
@@ -480,18 +783,18 @@ export default function StudentDashboard() {
               setTab(key)
               setError('')
             }}
-            className={`group flex items-start gap-4 rounded-3xl border p-5 text-right transition ${
+            className={`group flex items-start gap-4 rounded-3xl border p-5 text-right transition duration-300 ${
               tab === key
-                ? 'border-brand-400 bg-white shadow-lift ring-2 ring-brand-200'
-                : 'border-brand-100 bg-white/60 hover:border-brand-200 hover:bg-white'
+                ? 'border-transparent bg-gradient-to-l from-brand-700 to-emerald-700 text-white shadow-lift ring-2 ring-brand-200'
+                : 'border-brand-100 bg-white/70 hover:-translate-y-0.5 hover:border-brand-300 hover:bg-white hover:shadow-soft'
             }`}
           >
-            <span className={`rounded-2xl p-3 transition ${tab === key ? 'bg-brand-700 text-amber-200' : 'bg-brand-50 text-brand-700 group-hover:bg-brand-100'}`}>
+            <span className={`rounded-2xl p-3 transition ${tab === key ? 'bg-white/15 text-amber-200' : 'bg-brand-50 text-brand-700 group-hover:bg-brand-100'}`}>
               <Icon className="h-6 w-6" />
             </span>
             <span>
-              <span className="block text-[15px] font-black text-brand-900">{title}</span>
-              <span className="mt-1 block text-[12px] leading-6 text-slate-500">{sub}</span>
+              <span className={`block text-[15px] font-black ${tab === key ? 'text-white' : 'text-brand-900'}`}>{title}</span>
+              <span className={`mt-1 block text-[12px] leading-6 ${tab === key ? 'text-emerald-50/90' : 'text-slate-500'}`}>{sub}</span>
             </span>
           </button>
         ))}
@@ -505,7 +808,7 @@ export default function StudentDashboard() {
                 جای سه دراپ‌داونِ مستقلِ «درس/پایه/مفهوم» که هم‌زمان نمایش داده
                 می‌شدند و تا انتخابِ قبلی خالی بودند. حالا پله‌به‌پله:
                 رشته → پایه → درس → فصل → مفهوم. */}
-            <div>
+            <div ref={conceptSelectorRef} className="scroll-mt-24">
               <div className="mb-2 flex flex-wrap items-baseline justify-between gap-1">
                 <h3 className="flex items-center gap-1.5 text-[13px] font-black text-brand-950">
                   <GraduationCap className="h-4 w-4 text-brand-600" />
@@ -618,9 +921,14 @@ export default function StudentDashboard() {
       {/* ── چطور کار می‌کند ── */}
       <section className="grid gap-3 sm:grid-cols-3">
         {HOW_STEPS.map(({ Icon, title, text }) => (
-          <div key={title} className="rounded-3xl border border-brand-100/70 bg-white/70 p-5 text-center">
-            <Icon className="mx-auto h-7 w-7 text-brand-600" strokeWidth={1.8} />
-            <p className="mt-2 text-[13px] font-black text-brand-900">{title}</p>
+          <div
+            key={title}
+            className="group rounded-3xl border border-brand-100/70 bg-white/70 p-5 text-center transition duration-300 hover:-translate-y-1 hover:border-brand-200 hover:shadow-soft"
+          >
+            <span className="mx-auto grid h-11 w-11 place-items-center rounded-2xl bg-gradient-to-br from-brand-100 to-emerald-100 text-brand-700 transition-transform duration-300 group-hover:scale-110">
+              <Icon className="h-6 w-6" strokeWidth={1.8} />
+            </span>
+            <p className="mt-3 text-[13px] font-black text-brand-900">{title}</p>
             <p className="mt-1 text-[11px] leading-6 text-slate-500">{text}</p>
           </div>
         ))}
@@ -633,38 +941,135 @@ export default function StudentDashboard() {
       )}
 
       {/* ── آزمون‌های تستی آنلاین ── */}
-      {onlineExams.length > 0 && (
-        <section className="card p-5 sm:p-6" aria-label="آزمون‌های تستی آنلاین">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="flex items-center gap-2 text-[14px] font-black text-brand-950">
-              <ClipboardList className="h-5 w-5 text-emerald-700" /> آزمون‌های تستی آنلاین
-            </h2>
+      <section
+        className="relative overflow-hidden rounded-4xl border border-slate-200/70 bg-white/80 p-5 shadow-panel backdrop-blur sm:p-6"
+        aria-label="آزمون‌های تستی آنلاین"
+      >
+        <div aria-hidden className="pointer-events-none absolute -right-16 -top-16 h-40 w-40 rounded-full bg-emerald-200/30 blur-3xl" />
+        <div className="relative flex flex-wrap items-center justify-between gap-2">
+          <h2 className="flex items-center gap-2 text-[15px] font-black text-brand-950">
+            <span className="grid h-9 w-9 place-items-center rounded-2xl bg-gradient-to-br from-emerald-500 to-teal-600 text-white shadow-glow">
+              <ClipboardList className="h-5 w-5" />
+            </span>
+            آزمون‌های تستی آنلاین
+          </h2>
+          <div className="flex items-center gap-2">
             <span className="chip bg-slate-100 text-slate-600 ring-1 ring-slate-200">
               {toFarsiNumber(onlineExams.length)} آزمون
             </span>
+            <button
+              type="button"
+              onClick={loadOnlineExams}
+              className="inline-flex items-center gap-1 rounded-full border border-slate-200 px-2.5 py-1 text-[10px] font-black text-slate-500 transition hover:border-emerald-200 hover:text-emerald-700"
+            >
+              <Loader2 className={`h-3 w-3 ${examsLoading ? 'animate-spin' : ''}`} /> به‌روزرسانی
+            </button>
           </div>
-          <ul className="mt-3 grid gap-2.5 md:grid-cols-2">
-            {onlineExams.map((ex) => (
-              <li key={ex.id} className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200/80 bg-white p-3.5">
-                <div className="min-w-0">
-                  <p className="truncate text-[12px] font-black text-slate-800">{ex.title}</p>
-                  <p className="mt-0.5 text-[10px] font-medium text-slate-400">
-                    {subjectFa(ex.subject)} · پایهٔ {toFarsiNumber(ex.grade ?? '—')} · {toFarsiNumber(ex.question_count)} سؤال ·{' '}
-                    {toFarsiNumber(ex.duration_minutes)} دقیقه
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => navigate(`/quiz/${ex.id}`)}
-                  className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-slate-800 px-3 py-2 text-[10.5px] font-black text-white transition hover:bg-slate-900"
+        </div>
+
+        {examsLoading ? (
+          <p className="mt-3 flex items-center gap-2 py-4 text-[11px] font-bold text-slate-500">
+            <Loader2 className="h-4 w-4 animate-spin text-emerald-600" /> در حال دریافت آزمون‌ها…
+          </p>
+        ) : onlineExams.length === 0 ? (
+          <p className="mt-3 rounded-2xl border border-dashed border-slate-200 bg-slate-50/60 px-4 py-6 text-center text-[11px] font-bold leading-6 text-slate-400">
+            هنوز آزمون تستی‌ای منتشر نشده؛ وقتی دبیرت آزمونی بسازد همین‌جا ظاهر می‌شود.
+          </p>
+        ) : (
+          <ul className="mt-4 grid gap-3 md:grid-cols-2">
+            {onlineExams.map((ex) => {
+              const done = ex.status === 'submitted'
+              const theme = examTheme(ex.subject)
+              const SubjectIcon = theme.Icon
+              return (
+                <li
+                  key={ex.id}
+                  className="group relative overflow-hidden rounded-3xl border border-slate-200/70 bg-white p-4 shadow-panel transition duration-300 hover:-translate-y-1 hover:border-transparent hover:shadow-lift"
                 >
-                  ورود به آزمون <ArrowLeft className="h-3.5 w-3.5" />
-                </button>
-              </li>
-            ))}
+                  <span aria-hidden className={`absolute inset-x-0 top-0 h-1.5 bg-gradient-to-l ${theme.grad}`} />
+                  <div
+                    aria-hidden
+                    className={`pointer-events-none absolute -left-10 -top-12 h-28 w-28 rounded-full bg-gradient-to-br ${theme.grad} opacity-0 blur-2xl transition-opacity duration-300 group-hover:opacity-20`}
+                  />
+                  <div className="relative flex items-start justify-between gap-3">
+                    <div className="flex min-w-0 items-start gap-3">
+                      <span className={`grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-gradient-to-br ${theme.grad} text-white shadow-sm transition-transform duration-300 group-hover:scale-105`}>
+                        <SubjectIcon className="h-5 w-5" />
+                      </span>
+                      <div className="min-w-0">
+                        <p className="truncate text-[13px] font-black text-slate-800">{ex.title}</p>
+                        <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[10px] font-bold text-slate-400">
+                          <span className={`chip px-2 py-0.5 ${theme.chip}`}>{subjectFa(ex.subject)}</span>
+                          <span>پایهٔ {toFarsiNumber(ex.grade ?? '—')}</span>
+                          <span className="text-slate-300">·</span>
+                          <span>{toFarsiNumber(ex.question_count)} سؤال</span>
+                          <span className="text-slate-300">·</span>
+                          <span>{toFarsiNumber(ex.duration_minutes)} دقیقه</span>
+                        </div>
+                      </div>
+                    </div>
+                    {done ? (
+                      <span className="chip shrink-0 bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200">
+                        <BadgeCheck className="h-3 w-3" /> آزمون داده‌ای
+                      </span>
+                    ) : ex.window_state === 'upcoming' ? (
+                      <span className="chip shrink-0 bg-sky-50 text-sky-800 ring-1 ring-sky-200">
+                        <Clock3 className="h-3 w-3" /> به‌زودی فعال می‌شود
+                      </span>
+                    ) : ex.window_state === 'closed' ? (
+                      <span className="chip shrink-0 bg-rose-50 text-rose-800 ring-1 ring-rose-200">مهلت تمام‌شده</span>
+                    ) : (
+                      <span className="chip shrink-0 bg-amber-50 text-amber-800 ring-1 ring-amber-200">شرکت‌نکرده</span>
+                    )}
+                  </div>
+
+                  {done ? (
+                    <div className="relative mt-3 flex items-center justify-between gap-3 rounded-2xl bg-emerald-50/60 px-3 py-2.5 ring-1 ring-emerald-100">
+                      <div className="flex items-center gap-2.5">
+                        <ScoreRing value={ex.my_submission?.score ?? 0} />
+                        <div>
+                          <p className="text-[10.5px] font-bold text-slate-500">نمرهٔ تو از ۱۰۰</p>
+                          {ex.my_submission?.submitted_at && (
+                            <p className="text-[10px] font-medium text-slate-400">{faDateShort(ex.my_submission.submitted_at)}</p>
+                          )}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => navigate(`/quiz/${ex.id}`)}
+                        className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-emerald-200 bg-white px-3 py-2 text-[10.5px] font-black text-emerald-800 transition hover:border-emerald-300 hover:bg-emerald-50"
+                      >
+                        شرکت دوباره <ArrowLeft className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  ) : ex.window_state && ex.window_state !== 'open' ? (
+                    <div className="relative mt-3 rounded-2xl bg-slate-50 px-3 py-2.5 text-center text-[10.5px] font-bold leading-6 text-slate-500 ring-1 ring-slate-200">
+                      {ex.window_state === 'upcoming'
+                        ? ex.starts_at
+                          ? `این آزمون در تاریخ ${faDateShort(ex.starts_at)} فعال خواهد شد.`
+                          : 'این آزمون هنوز فعال نشده است.'
+                        : 'مهلت شرکت در این آزمون به پایان رسیده است.'}
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => navigate(`/quiz/${ex.id}`)}
+                      className={`group/btn relative mt-3 inline-flex w-full items-center justify-center gap-2 overflow-hidden rounded-2xl bg-gradient-to-l ${theme.grad} px-3 py-2.5 text-[12px] font-black text-white shadow-sm transition hover:shadow-lift`}
+                    >
+                      <span
+                        aria-hidden
+                        className="pointer-events-none absolute inset-y-0 -left-1/3 w-1/3 -translate-x-full rotate-12 bg-white/25 transition-transform duration-500 group-hover/btn:translate-x-[420%]"
+                      />
+                      <span className="relative">ورود به آزمون</span>
+                      <ArrowLeft className="relative h-4 w-4 transition-transform group-hover/btn:-translate-x-1" />
+                    </button>
+                  )}
+                </li>
+              )
+            })}
           </ul>
-        </section>
-      )}
+        )}
+      </section>
 
       {/* ── فهم‌سنجی‌های ارجاع‌شده توسط دبیر — بالاترین اولویت ── */}
       {(assigned.pending.length > 0 || assignedError) && (
@@ -700,7 +1105,7 @@ export default function StudentDashboard() {
             {assigned.pending.map((a) => (
               <li
                 key={a.id}
-                className="flex flex-col rounded-2xl border border-emerald-100 bg-white p-4 shadow-sm transition hover:shadow-lift"
+                className="flex flex-col rounded-3xl border border-emerald-100 bg-white p-4 shadow-sm transition duration-300 hover:-translate-y-0.5 hover:border-emerald-200 hover:shadow-lift"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="min-w-0 text-[12px] font-black leading-6 text-brand-950">
@@ -741,10 +1146,14 @@ export default function StudentDashboard() {
       )}
 
       {/* ── تاریخچهٔ آزمون‌های من — دادهٔ واقعی دیتابیس (GET /api/student/history) ── */}
-      <section className="card p-6 sm:p-7" aria-label="تاریخچهٔ آزمون‌های من">
-        <div className="flex flex-wrap items-center justify-between gap-3">
+      <section className="relative overflow-hidden rounded-4xl border border-slate-200/70 bg-white/80 p-6 shadow-panel backdrop-blur sm:p-7" aria-label="تاریخچهٔ آزمون‌های من">
+        <div aria-hidden className="pointer-events-none absolute -left-16 -top-16 h-40 w-40 rounded-full bg-brand-200/30 blur-3xl" />
+        <div className="relative flex flex-wrap items-center justify-between gap-3">
           <h2 className="flex items-center gap-2 text-[15px] font-black text-brand-950">
-            <History className="h-5 w-5 text-brand-700" /> تاریخچهٔ آزمون‌های من
+            <span className="grid h-9 w-9 place-items-center rounded-2xl bg-gradient-to-br from-brand-600 to-emerald-700 text-white shadow-glow">
+              <History className="h-5 w-5" />
+            </span>
+            تاریخچهٔ آزمون‌های من
           </h2>
           <span className="chip bg-brand-50 text-brand-800 ring-1 ring-brand-200">اتصال زنده به دیتابیس</span>
         </div>
@@ -763,7 +1172,7 @@ export default function StudentDashboard() {
             {history.map((h) => (
               <li
                 key={h.session_id}
-                className="flex flex-col rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm transition hover:shadow-lift"
+                className="flex flex-col rounded-3xl border border-slate-200/80 bg-white p-4 shadow-sm transition duration-300 hover:-translate-y-0.5 hover:border-emerald-200 hover:shadow-lift"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="min-w-0 text-[12px] font-black leading-6 text-brand-950">

@@ -13,6 +13,7 @@ ModelRouter:
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import json
 import os
 import re
@@ -176,33 +177,6 @@ MAX_FALLBACK_ATTEMPTS = 8
 #: حداکثر «تلاشِ مجدد» = ۲ (یعنی در مجموع حداکثر ۳ فراخوانی، اولی + دو retry).
 #: بیشتر از این، کاربر را معطل می‌کند و اعتبار را غیرقابل‌پیش‌بینی.
 PINNED_MODEL_MAX_ATTEMPTS = int(os.getenv("OPENROUTER_PINNED_MAX_ATTEMPTS", "2")) + 1
-
-
-def _preference_rank(model_id: str) -> int:
-    """رتبهٔ اولویتِ یک مدل در فهرستِ زندهٔ رایگان (۰ = بهترین).
-
-    قبلاً این تابع یک فهرستِ دستی از نام‌ها را می‌گشت
-    (`llama-3.3-70b`، `qwen-2.5-72b`). آن مدل‌ها دیگر در فهرست رایگان
-    نیستند، پس هر مدلی به گروهِ آخر می‌افتاد و ترتیب عملاً تصادفی بود.
-    اکنون امتیاز از `ai.model_catalog` می‌آید که خودش از دادهٔ زندهٔ
-    OpenRouter (JSON mode، شاخصِ هوش، پنجرهٔ زمینه، فیلترِ محتوا) می‌سازد.
-    """
-    from ai.model_catalog import fetch_free_models
-
-    try:
-        models = fetch_free_models()
-    except Exception:
-        return len(model_id)  # بدونِ کاتالوگ، ترتیبِ الفبایی
-    for index, model in enumerate(models):
-        if model.id == model_id:
-            return index
-    return len(models)
-
-
-def rank_free_models(model_ids: list[str]) -> list[str]:
-    """مرتب‌سازیِ مدل‌ها بر اساسِ امتیازِ زندهٔ کاتالوگ."""
-    unique = list(dict.fromkeys(model_ids))
-    return sorted(unique, key=lambda m: (_preference_rank(m), m))
 
 
 class OpenRouterProvider(AIProvider):
@@ -1196,8 +1170,8 @@ _TASK_ROUTE_DEFAULT = {
     "build_graph": "gemini_free",
 }
 
-#: وظایفی که زنجیرهٔ فهم‌سنجی را می‌سازند. این‌ها همیشه روی
-#: OPENROUTER_ASSESSMENT_MODEL اجرا می‌شوند (بدونِ سوییچِ خاموش).
+#: وظایفی که زنجیرهٔ فهم‌سنجی را می‌سازند. این‌ها روی مدلِ پینِ گروهِ ارزیابی
+#: اجرا می‌شوند (بدونِ سوییچِ خاموش) — مگر آنکه در نگاشتِ پایین پینِ صریح داشته باشند.
 ASSESSMENT_TASKS = frozenset(
     {
         "generate_test_booklet",
@@ -1209,10 +1183,51 @@ ASSESSMENT_TASKS = frozenset(
 )
 
 
+# ---------------------------------------------------------------------------
+# نگاشتِ وظیفه → مدلِ اولویتِ اول (Primary Model)
+# ---------------------------------------------------------------------------
+# دو شناسهٔ دقیقِ تعیین‌شده؛ بدونِ هیچ تغییرِ کاراکتر و بدونِ هیچ پسوندی
+# (مثل :free یا :batch) تا درخواست به‌صورت آنلاین و بلادرنگ (Real-time) ارسال شود.
+#: گروه ۱ — ارزیابی، تحلیل پاسخ‌ها و فهم‌سنجی تشریحی
+ASSESSMENT_MODEL_PIN = "deepseek/deepseek-v4.1-flash-1017"
+#: گروه ۲ — طراحی آزمون تستی، گزینه‌سازی و دام‌های کنکوری
+EXAM_MODEL_PIN = "google/gemini-3.8-flash"
+
+_TASK_PINNED_MODEL: dict[str, str] = {
+    # گروه ۱ — ارزیابی، تحلیل پاسخ‌ها و فهم‌سنجی تشریحی
+    "assessment": ASSESSMENT_MODEL_PIN,
+    "analyze_response": ASSESSMENT_MODEL_PIN,
+    "stage_evaluation": ASSESSMENT_MODEL_PIN,
+    "diagnostic": ASSESSMENT_MODEL_PIN,
+    "analyze_exam": ASSESSMENT_MODEL_PIN,
+    "generate_test_booklet": ASSESSMENT_MODEL_PIN,
+    "tutor_explain": ASSESSMENT_MODEL_PIN,
+    # گروه ۲ — طراحی آزمون تستی و دام‌های کنکوری (بدون هیچ پسوندی — Real-time)
+    "generate_konkur_preview": EXAM_MODEL_PIN,
+    "exam_generation": EXAM_MODEL_PIN,
+    "exam_builder": EXAM_MODEL_PIN,
+}
+
+
 def assessment_model_name() -> str:
     """مدلِ ارزیابی — یک منبعِ حقیقت، نه دو تنظیمِ موازی."""
-    pinned = (getattr(settings, "OPENROUTER_ASSESSMENT_MODEL", "") or "").strip()
-    return pinned or (getattr(settings, "OPENROUTER_MODEL", "") or "").strip()
+    return _TASK_PINNED_MODEL.get("assessment") or (
+        getattr(settings, "OPENROUTER_ASSESSMENT_MODEL", "") or ""
+    ).strip()
+
+
+def pinned_model_for_task(task_type: str) -> str | None:
+    """مدلِ اولویتِ اولِ وظیفه — دقیقاً و بدونِ تغییرِ کاراکتر از نگاشتِ ثابت.
+
+    وظایفِ گروهِ ارزیابی که در نگاشت نیامده‌اند (سازگاریِ رو به جلو) به
+    OPENROUTER_ASSESSMENT_MODEL برمی‌گردند؛ بقیه بدونِ پین می‌روند.
+    """
+    pinned = _TASK_PINNED_MODEL.get(task_type)
+    if pinned:
+        return pinned
+    if task_type in ASSESSMENT_TASKS:
+        return assessment_model_name() or None
+    return None
 
 
 _OPENROUTER_ROUTE = {
@@ -1236,6 +1251,32 @@ _OPENROUTER_ROUTE = {
 # بافرِ سبک و thread-safe است که مسیرِ ارزیابی آن را پر و در پایان می‌بلعد.
 _USAGE_LEDGER: list[dict[str, Any]] = []
 _LEDGER_LOCK = threading.Lock()
+
+
+# ---------------------------------------------------------------------------
+# context کاربرِ درخواست‌کننده — انتسابِ لاگِ مصرف به کاربر/مدرسه (فاز سوپرادمین)
+# ---------------------------------------------------------------------------
+# روت‌های FastAPI پیش از فراخوانیِ مدل این‌ها را ست می‌کنند تا _log_usage
+# بتواند user_id و school_id را در ai_usage_logs ذخیره کند. contextvars
+#-thread-safe است و در هر درخواستِ HTTP مقدارِ جدا دارد.
+_current_user_id: contextvars.ContextVar[Optional[int]] = contextvars.ContextVar(
+    "ai_current_user_id", default=None
+)
+_current_school_id: contextvars.ContextVar[Optional[str]] = contextvars.ContextVar(
+    "ai_current_school_id", default=None
+)
+
+
+def set_ai_user_context(user_id: Optional[int], school_id: Optional[str]) -> None:
+    """ست‌کردنِ کاربر/مدرسهٔ جاری برای لاگِ فراخوانی‌های بعدیِ AI در همین درخواست."""
+    _current_user_id.set(user_id)
+    _current_school_id.set(school_id)
+
+
+def clear_ai_user_context() -> None:
+    """پاک‌کردنِ context در پایان درخواست (برای کارهای پس‌زمینه/تست‌ها)."""
+    _current_user_id.set(None)
+    _current_school_id.set(None)
 
 
 def reset_usage_ledger() -> None:
@@ -1290,6 +1331,9 @@ def _log_usage(
     total_tokens = response.total_tokens if response else 0
     cost = response.total_cost_usd if response else 0.0
     stamp = datetime.utcnow().isoformat(timespec="seconds")
+    # فاز سوپرادمین — کاربر/مدرسهٔ درخواست‌کننده از contextvar (ست‌شده در روت‌ها)
+    log_user_id = _current_user_id.get()
+    log_school_id = _current_school_id.get()
 
     record_usage(
         {
@@ -1308,7 +1352,8 @@ def _log_usage(
     print(
         f"[AI-LOG] {stamp} task={task_type} model={resolved_model or '—'} "
         f"prompt_tokens={prompt_tokens} completion_tokens={completion_tokens} "
-        f"total_tokens={total_tokens} cost_usd={cost} success={success}"
+        f"total_tokens={total_tokens} cost_usd={cost} success={success} "
+        f"user_id={log_user_id or '—'} school_id={log_school_id or '—'}"
         + (f" error={error}" if error else "")
     )
 
@@ -1328,6 +1373,8 @@ def _log_usage(
                     success=success,
                     error=error,
                     timestamp=datetime.utcnow(),
+                    user_id=log_user_id,
+                    school_id=log_school_id,
                 )
             )
             db.commit()
@@ -1403,10 +1450,10 @@ class ModelRouter:
                 f"سقف بودجهٔ هوش مصنوعی ({settings.BUDGET_LIMIT_USD} دلار) تمام شده است."
             )
         provider = self.get_provider(task_type)
-        # زنجیرهٔ فهم‌سنجی همیشه روی مدلِ پین‌شده می‌رود؛ مگر کسی صریحاً
-        # override داده باشد (تست/ابزار).
-        if model_override is None and task_type in ASSESSMENT_TASKS:
-            model_override = assessment_model_name() or None
+        # هر وظیفه دقیقاً روی مدلِ اولویتِ اولِ خودش (نگاشتِ _TASK_PINNED_MODEL)
+        # می‌رود؛ مگر کسی صریحاً override داده باشد (تست/ابزار).
+        if model_override is None:
+            model_override = pinned_model_for_task(task_type)
         try:
             try:
                 response = await provider.generate(

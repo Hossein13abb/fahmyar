@@ -19,14 +19,39 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from api.routes_auth import get_current_user, require_roles
+from api.services.question_bank_sync import add_bank_items, items_for_diagnostic
 from models.assignment import DiagnosticAssignment, TeacherDiagnostic
 from models.concept import Concept
 from models.database import get_db
 from config import settings
 from models.question import AssessmentSession, Question
+from models.school import ClassroomTeacher
 from models.user import User
 
 router = APIRouter(prefix="/api", tags=["assignments"])
+
+
+def _get_teacher_allowed_subjects(teacher_user: User, db: Session) -> set[str]:
+    """دروسِ مجازِ یک دبیر: دروسِ کلاس‌های تخصیص‌یافته + درسِ تخصصیِ پروفایل.
+
+    اسلاگ‌ها برای مقایسهٔ مقاوم به حروفِ بزرگ/کوچک و فاصله‌های اضافی نرمال
+    می‌شوند تا «Geometry» و «geometry » یک درس شمرده شوند.
+    """
+    subjects: set[str] = set()
+    rows = (
+        db.query(ClassroomTeacher.subject)
+        .filter(ClassroomTeacher.teacher_id == teacher_user.id)
+        .all()
+    )
+    for (subject,) in rows:
+        normalized = str(subject or "").strip().lower()
+        if normalized:
+            subjects.add(normalized)
+
+    profile_subject = str(teacher_user.subject or "").strip().lower()
+    if profile_subject:
+        subjects.add(profile_subject)
+    return subjects
 
 class AssignmentIn(BaseModel):
     student_id: int = Field(gt=0)
@@ -494,6 +519,9 @@ async def create_diagnostic_and_assign(
         db.add(row)
         assignments.append(row)
 
+    # ثبتِ سؤال‌های فهم‌سنجیِ تازه در بانکِ دائمیِ سؤال (در همان تراکنش).
+    add_bank_items(db, items_for_diagnostic(db, diag))
+
     db.commit()
     db.refresh(diag)
     return diag, assignments
@@ -508,6 +536,12 @@ async def generate_and_assign(
     """تولیدِ **یک‌بارهٔ** زنجیرهٔ ۵ مرحله‌ای و توزیعِ آن به کلِ دانش‌آموزانِ هدف."""
     if body.teacher_id is not None and body.teacher_id != user.id:
         raise HTTPException(status_code=403, detail="شناسهٔ معلم با نشستِ فعلی هم‌خوان نیست.")
+
+    if user.role == "teacher" and body.subject.strip().lower() not in _get_teacher_allowed_subjects(user, db):
+        raise HTTPException(
+            status_code=403,
+            detail="شما فقط مجاز به تجویز فهم‌سنجی در درس تخصصی خود هستید.",
+        )
 
     diag, assignments = await create_diagnostic_and_assign(
         db,

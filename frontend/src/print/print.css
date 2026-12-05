@@ -1,12 +1,15 @@
 /* ─────────────────────────────────────────────────────────────────────────
-   print.css — استایلِ انحصاریِ خروجی چاپ/PDF.
+   print.css — استایلِ برگهٔ امتحانیِ چاپی (چاپِ استانداردِ مرورگر).
 
-   این فایل *فقط* در نقطهٔ ورودِ print بارگذاری می‌شود (print.html)، نه در اپ
-   اصلی. پس هر تغییری در آن، پیش‌نمایش کاربر را دست نمی‌زند و بالعکس. تفاوت‌های
-   دیداریِ PDF پشت همین حالت می‌ماند، همان‌طور که خواسته شده است.
+   این فایل توسط PrintExam.jsx ایمپورت می‌شود و PrintExam در portal به body
+   مانت می‌شود؛ بنابراین *تمامِ* قواعد زیرِ #fahmyar-print-root اسکوپ شده‌اند
+   تا هیچ‌کدام به اپ اصلی نشت نکنند.
 
-   نکته: MathText کلاسِ `font-vazirmatn` را روی خودش می‌گذارد و Tailwind در
-   باندل چاپ حاضر نیست، پس خانوادهٔ فونت اینجا صریحاً تعریف می‌شود.
+   روی صفحه، ریشهٔ چاپ پنهان است؛ فقط در @media print — که window.print()
+   فعالش می‌کند — نمایان می‌شود و هر المانِ دیگری از اپ پنهان می‌گردد.
+
+   طرحِ برگه عمداً تک‌رنگ و رسمی است (مثل برگهٔ امتحانات نهایی مدارس):
+   کادرهای مشکی، فونت Vazirmatn، بدون رنگ‌های تزئینی.
    ───────────────────────────────────────────────────────────────────────── */
 
 @font-face {
@@ -31,234 +34,237 @@
   font-display: block;
 }
 
+/* قطع استاندارد A4 عمودی با حاشیهٔ ۱۲ میلی‌متر — صفحه‌بندی را خودِ مرورگر
+   انجام می‌دهد؛ هیچ صفحه‌بندِ اسکریپتی در کار نیست. */
 @page {
-  size: A4;
-  margin: 0; /* حاشیه در خودِ .page اعمال می‌شود */
+  size: A4 portrait;
+  margin: 12mm;
 }
 
-* {
-  box-sizing: border-box;
+/* ── وضعیت روی صفحه: ریشهٔ چاپ فقط برای پرینت است ─────────────────────── */
+#fahmyar-print-root {
+  display: none;
 }
 
-html,
-body {
-  margin: 0;
-  padding: 0;
-  background: #ffffff;
-  color: #0f172a;
+@media print {
+  /* همهٔ المان‌های سایت (اپ، مودال‌ها، توست‌ها، سایدبار…) در چاپ پنهان‌اند؛
+     فقط برگهٔ امتحانی چاپ می‌شود. */
+  body > *:not(#fahmyar-print-root) {
+    display: none !important;
+  }
+  html,
+  body {
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+  }
+  #fahmyar-print-root {
+    display: block !important;
+  }
+}
+
+/* ── پایهٔ برگه ─────────────────────────────────────────────────────────── */
+#fahmyar-print-root {
   font-family: 'Vazirmatn', Tahoma, sans-serif;
   font-size: 10.5pt;
   line-height: 1.8;
   direction: rtl;
   text-align: right;
-  -webkit-font-smoothing: antialiased;
-  text-rendering: geometricPrecision;
+  color: #111111;
+  background: #ffffff;
+}
+#fahmyar-print-root *,
+#fahmyar-print-root *::before,
+#fahmyar-print-root *::after {
+  box-sizing: border-box;
 }
 
-/* MathText یک div با کلاس font-vazirmatn است؛ اینجا معنی پیدا می‌کند */
-.font-vazirmatn {
+/* MathText کلاسِ font-vazirmatn روی خودش می‌گذارد — همان خانواده */
+#fahmyar-print-root .font-vazirmatn {
   font-family: 'Vazirmatn', Tahoma, sans-serif;
 }
 
-/* ── برگهٔ A4 ────────────────────────────────────────────────────────────
-   هر .page دقیقاً یک برگ A4 است. صفحه‌بندی را اسکریپت با اندازه‌گیری واقعیِ
-   DOM انجام می‌دهد، پس هیچ ارتفاعی در CSS هاردکد نمی‌شود. */
-.page {
-  width: 794px;
-  min-height: 1123px;
-  padding: 14mm;
-  margin: 0 auto;
-  background: #ffffff;
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  overflow: visible; /* اگر صفحه‌بند اشتباه کند، بزرگ می‌شود و کوچک نمی‌ماند */
-}
-
-.page-body {
-  flex: 1 1 auto;
-  min-height: 0;
-}
-.page-body > * {
-  margin-top: 0;
-}
-
-/* سطحِ اندازه‌گیری: هم‌عرضِ ناحیهٔ محتوا، اما بیرون از کادر دید */
-#flow {
-  position: absolute;
-  top: 0;
-  left: -20000px;
-  width: 680px; /* 794 - 2×14mm */
-  visibility: hidden;
-  pointer-events: none;
-}
-#flow > * {
-  margin-top: 0;
-}
-
-/* ── سرصفحه ───────────────────────────────────────────────────────────── */
+/* ── سربرگ برگهٔ امتحانی ────────────────────────────────────────────────── */
 .print-masthead {
-  text-align: center;
-  margin-bottom: 4.5mm;
-}
-.print-school {
-  font-size: 13.5pt;
-  font-weight: 800;
-  color: #1f6a55;
-  letter-spacing: -0.2px;
-}
-.print-school-sub {
-  font-size: 8.5pt;
-  color: #64748b;
-  margin-top: 0.8mm;
-}
-
-.print-title {
-  margin: 3.5mm 0;
-  border: 1.6pt solid #1f6a55;
-  border-radius: 14px;
-  padding: 3mm 4mm;
-  text-align: center;
-  font-size: 15pt;
-  font-weight: 800;
-  color: #0d271f;
-  background: #effaf4;
-  line-height: 1.6;
-}
-
-/* ── جدول مشخصات ──────────────────────────────────────────────────────── */
-.print-meta {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 9pt;
   margin-bottom: 3.5mm;
 }
-.print-meta td {
-  border: 0.6pt solid #b0e6cf;
-  padding: 1.3mm 2.4mm;
+
+/* کادرِ اصلی سربرگ — لبهٔ پایینش باز است تا کادرِ مشخصاتِ دانش‌آموز به آن
+   بچسبد و یک برگهٔ یکپارچه بسازد */
+.print-masthead-frame {
+  border: 1.4pt solid #111111;
+  border-bottom: 0;
+  padding: 3mm 3.5mm 2.5mm;
+}
+
+/* نام مدرسه — خطِ نخستِ سربرگ، وسط‌چین */
+.print-masthead-school {
+  text-align: center;
+  font-size: 12pt;
+  font-weight: 800;
+  line-height: 1.7;
+}
+
+.print-masthead-center {
+  text-align: center;
+  margin: 2mm 0 0;
+}
+.print-masthead-exam-label {
+  font-size: 10pt;
+  font-weight: 800;
+  letter-spacing: 0.5px;
+}
+.print-title {
+  margin: 1mm 0;
+  font-size: 14.5pt;
+  font-weight: 800;
   line-height: 1.6;
 }
-.print-meta-k {
-  background: #effaf4;
-  font-weight: 700;
-  color: #1f5546;
-  width: 27mm;
+.print-masthead-count {
+  font-size: 9pt;
+  color: #444444;
+}
+
+/* ردیف فیلدهای مشخصات آزمون */
+.print-masthead-fields {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 1.2mm 3mm;
+  margin: 2.5mm 0 0;
+  padding-top: 2mm;
+  border-top: 0.8pt solid #111111;
+}
+.print-field {
+  display: flex;
+  align-items: baseline;
+  gap: 1.2mm;
+  font-size: 9.5pt;
+  line-height: 1.7;
+}
+.print-field dt {
+  font-weight: 800;
   white-space: nowrap;
 }
-.print-meta-v {
-  color: #0f172a;
-}
-
-/* ── دستورالعمل ───────────────────────────────────────────────────────── */
-.print-instructions {
-  border: 0.9pt solid #7ed4b5;
-  background: #f7fdfa;
-  border-radius: 8px;
-  padding: 2.2mm 3.2mm;
-  font-size: 9pt;
-  line-height: 1.8;
-  margin-bottom: 4mm;
-}
-.print-instructions-h {
-  font-weight: 800;
-  color: #1f5546;
-  margin-bottom: 1mm;
-}
-.print-instructions ul {
+.print-field dd {
   margin: 0;
-  padding-inline-start: 5mm;
-}
-.print-instructions li {
-  margin: 0.3mm 0;
+  font-weight: 700;
 }
 
-/* ── بنر بخش ──────────────────────────────────────────────────────────── */
+/* ── کادر مشخصات دانش‌آموز ─────────────────────────────────────────────── */
+.print-student-row {
+  display: flex;
+  border: 1.4pt solid #111111;
+}
+.print-student-cell {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: baseline;
+  gap: 1.5mm;
+  padding: 2mm 3mm;
+  font-size: 10pt;
+  font-weight: 700;
+  border-inline-start: 0.7pt solid #111111;
+}
+.print-student-cell:first-child {
+  border-inline-start: 0;
+}
+.print-student-name {
+  flex: 2.2 1 auto;
+}
+.print-student-class {
+  flex: 0 0 auto;
+}
+
+/* جای خالیِ قابل نوشتن — خطِ نقطه‌چین تا انتهای خانه */
+.print-fill {
+  flex: 1 1 auto;
+  align-self: stretch;
+  border-bottom: 1.1pt dotted #111111;
+  min-height: 3mm;
+}
+
+/* ── بنر بخش ───────────────────────────────────────────────────────────── */
 .print-section {
-  border-right: 4pt solid #2ea37f;
-  background: #effaf4;
-  border-radius: 6px;
-  padding: 1.8mm 3mm;
-  font-size: 11pt;
+  font-size: 11.5pt;
   font-weight: 800;
-  color: #1f5546;
-  margin: 2.5mm 0 3mm;
+  padding-bottom: 1.2mm;
+  border-bottom: 1.2pt solid #111111;
+  margin: 3mm 0 3.5mm;
 }
 
-/* ── سؤال ─────────────────────────────────────────────────────────────── */
+/* شروعِ بخشِ جدید از صفحهٔ تازه (پاسخنامهٔ دانش‌آموز / کلید دبیر) */
+.print-page-break {
+  break-before: page;
+  page-break-before: always;
+}
+
+/* ── سؤال ──────────────────────────────────────────────────────────────── */
 .print-question {
-  margin-bottom: 4mm;
+  margin-bottom: 4.5mm;
+  break-inside: avoid;
+  page-break-inside: avoid;
 }
 .print-q-head {
-  background: #f1f5f9;
-  border-radius: 6px;
-  padding: 1.4mm 3mm;
   font-size: 9pt;
   font-weight: 700;
-  color: #334155;
+  color: #333333;
   margin-bottom: 1mm;
 }
 .print-q-num {
-  color: #1f6a55;
   font-weight: 800;
-}
-.print-dot {
-  color: #94a3b8;
-  margin: 0 1.2mm;
+  color: #111111;
 }
 .print-q-body {
   padding: 0.5mm 1mm 1mm;
-  font-size: 10.5pt;
+  font-size: 11pt;
   line-height: 2.05;
-  color: #0f172a;
 }
 
 /* MathText داخل بلوکِ سؤال باید عرض کامل بگیرد، نه inline-blockِ پیش‌فرض */
-.print-q-body .font-vazirmatn,
-.print-key-q .font-vazirmatn,
-.print-key-expl .font-vazirmatn {
+#fahmyar-print-root .print-q-body .math-text-container,
+#fahmyar-print-root .print-key-q .math-text-container,
+#fahmyar-print-root .print-key-expl .math-text-container {
   display: block;
   width: 100%;
 }
-/* در گزینه‌ها هم بلوک باشد تا در ستونِ خودش بشکند */
-.print-option-value .font-vazirmatn {
+#fahmyar-print-root .print-option-value .math-text-container {
   display: block;
   width: 100%;
 }
 
-/* پاراگراف‌های مارک‌داون */
-.math-text-container,
-.math-text-container p {
-  /* جهتِ هر بلوک از نخستین حرفِ قویِ خودش تعیین شود. بدون این، جمله‌ای که با
-     فرمول یا عدد تمام می‌شود نقطه‌اش را به ابتدای خط می‌برد («.دترمینان…»). */
+/* پاراگراف‌های مارک‌داون — جهتِ هر بلوک از نخستین حرفِ قویِ خودش تعیین شود */
+#fahmyar-print-root .math-text-container {
   unicode-bidi: plaintext;
 }
-.math-text-container p {
+#fahmyar-print-root .math-text-container p {
   margin: 0;
 }
-.math-text-container p + p {
+#fahmyar-print-root .math-text-container p + p {
   margin-top: 1.5mm;
 }
 
-/* ── گزینه‌ها ─────────────────────────────────────────────────────────── */
+/* ── گزینه‌ها — شبکهٔ متقارن ۲×۲ ────────────────────────────────────────── */
 .print-options {
   list-style: none;
-  margin: 0;
+  margin: 1mm 0 0;
   padding: 0.5mm 1mm 0;
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 1.6mm 2mm;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 1.4mm 6mm;
 }
 .print-option {
-  font-size: 9.5pt;
-  line-height: 1.75;
-  color: #334155;
+  font-size: 10pt;
+  line-height: 1.9;
+  color: #222222;
   display: flex;
   gap: 1.2mm;
   align-items: flex-start;
+  break-inside: avoid;
+  page-break-inside: avoid;
 }
-.print-option-letter {
+.print-option-number {
   font-weight: 800;
-  color: #1f6a55;
   white-space: nowrap;
   flex: 0 0 auto;
 }
@@ -268,11 +274,12 @@ body {
   overflow-wrap: anywhere;
 }
 
-/* ── شکل ──────────────────────────────────────────────────────────────── */
+/* ── شکل سؤال ──────────────────────────────────────────────────────────── */
 .print-diagram {
   margin: 2mm 0 1mm;
   text-align: center;
-  padding: 0;
+  break-inside: avoid;
+  page-break-inside: avoid;
 }
 .print-diagram-inner svg,
 .print-diagram-inner img {
@@ -282,114 +289,155 @@ body {
   width: auto;
 }
 
-/* ── پاسخنامه ─────────────────────────────────────────────────────────── */
-.print-grid {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 9pt;
-  margin-bottom: 3mm;
+/* شکلِ وکتوریِ سؤال (SVG) — روی کاغذ فقط خطِ مشکیِ واضح */
+#fahmyar-print-root .figure-svg-box {
+  background: #ffffff !important;
+  border: 1px solid #111111 !important;
+  box-shadow: none !important;
+  break-inside: avoid;
+  page-break-inside: avoid;
 }
-.print-grid th {
-  background: #1f6a55;
-  color: #fff;
-  font-weight: 700;
-  padding: 1.4mm 1mm;
-  border: 0.6pt solid #1f5546;
+#fahmyar-print-root .figure-svg-box svg rect,
+#fahmyar-print-root .figure-svg-box svg circle,
+#fahmyar-print-root .figure-svg-box svg line,
+#fahmyar-print-root .figure-svg-box svg polyline {
+  stroke: #000000 !important;
 }
-.print-grid td {
-  border: 0.6pt solid #cbd5e1;
-  height: 7mm;
-  text-align: center;
-  vertical-align: middle;
-}
-.print-grid-n {
-  background: #f8fafc;
-  font-weight: 700;
+#fahmyar-print-root .figure-svg-box svg text {
+  fill: #000000 !important;
+  stroke: none !important;
+  font-family: 'Vazirmatn', Tahoma, sans-serif !important;
 }
 
-/* ── کلید ─────────────────────────────────────────────────────────────── */
+/* ── کلید و پاسخ‌نامهٔ تشریحی (مختص دبیر) ───────────────────────────────── */
 .print-secret {
-  border: 0.9pt solid #dc2626;
-  background: #fef2f2;
-  color: #991b1b;
-  border-radius: 6px;
+  border: 1.4pt solid #111111;
+  background: #f4f4f4;
   text-align: center;
   font-size: 9.5pt;
   font-weight: 800;
   padding: 2mm;
-  margin-bottom: 3.5mm;
+  margin-bottom: 3mm;
 }
 .print-key-item {
   margin-bottom: 3.2mm;
   padding-bottom: 2.2mm;
-  border-bottom: 0.5pt dashed #e2e8f0;
+  border-bottom: 0.6pt dashed #999999;
+  break-inside: avoid;
+  page-break-inside: avoid;
 }
 .print-key-head {
   font-size: 9pt;
   font-weight: 700;
-  color: #334155;
-  background: #f1f5f9;
-  border-radius: 5px;
-  padding: 1.1mm 2.5mm;
+  color: #333333;
   margin-bottom: 1.2mm;
 }
 .print-key-answer {
   font-size: 10.5pt;
   font-weight: 800;
-  color: #1f5546;
   margin-bottom: 0.8mm;
 }
 .print-key-q {
   font-size: 8.6pt;
-  color: #64748b;
+  color: #555555;
   line-height: 1.7;
   margin-bottom: 0.8mm;
 }
 .print-key-expl {
   font-size: 9pt;
-  color: #1f2937;
+  color: #222222;
   line-height: 1.85;
 }
 
-/* ── پاورقی ───────────────────────────────────────────────────────────── */
-.print-footer {
-  margin-top: auto;
-  padding-top: 2.5mm;
-  border-top: 0.5pt solid #e2e8f0;
-  font-size: 7.5pt;
-  color: #94a3b8;
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-}
-.print-footer-pg {
-  font-weight: 700;
-  color: #64748b;
-}
-
-/* ── KaTeX ────────────────────────────────────────────────────────────── */
+/* ── KaTeX ─────────────────────────────────────────────────────────────── */
 /* جهتِ هر فرمول صریحاً LTR و ایزوله است. KaTeX هیچ‌جا direction تعیین نمی‌کند،
    پس داخل سندِ RTL از آن ارث می‌برد و الگوریتم دوجهته ترتیبِ نمادها را می‌چرخاند:
    «−۴» به‌صورت «۴−» و بازهٔ «[۲,۵]» به‌صورت «[۵,۲]» چاپ می‌شد. فاصله و ترتیب
    ریاضی هرگز نباید تابعِ جهتِ متنِ اطراف باشد. */
-.katex {
+#fahmyar-print-root .katex {
   white-space: nowrap;
   direction: ltr;
   unicode-bidi: isolate;
   /* inline-block ارتفاعِ واقعیِ فرمول (کسر، رادیکال، ماتریس، aligned) را در
-     جعبهٔ خط می‌شمارد. با inline ساده، فرمولِ بلندتر از خط روی سطرِ بالا و
-     پایین می‌افتد — همان چیزی که در دستگاه نامعادله دیده شد. ساختار تغییر
-     نمی‌کند، فقط جعبهٔ خط به اندازهٔ واقعی باز می‌شود. */
+     جعبهٔ خط می‌شمارد؛ با inline ساده، فرمولِ بلندتر از خط روی سطرِ بالا و
+     پایین می‌افتد. */
   display: inline-block;
   vertical-align: baseline;
   max-width: 100%;
 }
-.katex-display,
-.katex-display > .katex {
+#fahmyar-print-root .katex-display,
+#fahmyar-print-root .katex-display > .katex {
   direction: ltr;
   unicode-bidi: isolate;
 }
-.katex-display {
+#fahmyar-print-root .katex-display {
   margin: 1.4mm 0;
   overflow-x: visible;
+}
+
+/* ── کارنامهٔ تحلیلی (برگهٔ نتیجهٔ آزمونِ تستیِ دانش‌آموز) ────────────────── */
+/* ردیفِ خلاصهٔ عملکرد زیرِ سربرگ */
+.print-summary-row .print-summary-cell {
+  flex: 1 1 auto;
+  justify-content: space-between;
+  font-size: 9pt;
+}
+.print-summary-value {
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+/* برچسبِ کوتاهِ کنارِ گزینه («پاسخ صحیح» / «انتخاب شما») */
+.print-tag {
+  display: inline-block;
+  border: 0.7pt solid #111111;
+  border-radius: 2mm;
+  padding: 0 1.6mm;
+  margin-inline-start: 1.5mm;
+  font-size: 8pt;
+  font-weight: 800;
+  white-space: nowrap;
+  vertical-align: baseline;
+}
+.print-tag.correct {
+  border-color: #047857;
+  color: #047857;
+}
+.print-tag.wrong {
+  border-color: #b91c1c;
+  color: #b91c1c;
+}
+
+/* جعبه‌های تحلیلِ دام و راه حلِ تشریحی */
+.print-box {
+  border: 0.8pt solid #999999;
+  border-radius: 1.5mm;
+  padding: 1.5mm 2.5mm;
+  margin-top: 1.8mm;
+  break-inside: avoid;
+  page-break-inside: avoid;
+  line-height: 1.85;
+}
+.print-box .math-text-container {
+  display: block;
+  width: 100%;
+}
+.print-box-label {
+  font-size: 9pt;
+  font-weight: 800;
+  margin-bottom: 0.6mm;
+}
+.print-trap-box {
+  border-color: #c2410c;
+  background: #fff7ed;
+}
+.print-trap-box .print-box-label {
+  color: #c2410c;
+}
+.print-expl-box {
+  border-color: #6d28d9;
+  background: #f5f3ff;
+}
+.print-expl-box .print-box-label {
+  color: #6d28d9;
 }

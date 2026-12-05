@@ -62,13 +62,19 @@ export function AuthProvider({ children }) {
       token,
       booting,
       isAuthenticated: Boolean(token && user),
-      isTeacher: user?.role === 'teacher' || user?.role === 'admin' || user?.role === 'school_staff',
+      isTeacher:
+        user?.role === 'teacher' ||
+        user?.role === 'admin' ||
+        user?.role === 'school_staff' ||
+        user?.role === 'school_admin' ||
+        user?.role === 'super_admin',
       login,
       register,
       logout,
+      persist,
       friendlyError,
     }),
-    [user, token, booting, login, register, logout],
+    [user, token, booting, login, register, logout, persist],
   )
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>

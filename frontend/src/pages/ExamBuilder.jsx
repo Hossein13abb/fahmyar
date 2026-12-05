@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import {
   ClipboardEdit,
   Sigma,
@@ -9,13 +10,9 @@ import {
   Binary,
   Timer,
   Info,
-  Smile,
-  Meh,
-  Flame,
-  Rocket,
   Wand2,
   Loader2,
-  FileDown,
+  Printer,
   FileText,
   ChevronDown,
   Percent,
@@ -23,15 +20,18 @@ import {
   ArrowUp,
   ArrowDown,
   Check,
-  CheckCircle2,
   RotateCcw,
+  Plus,
+  Save,
+  X,
 } from 'lucide-react'
-import ReactMarkdown from 'react-markdown'
-import remarkMath from 'remark-math'
-import rehypeKatex from 'rehype-katex'
 import 'katex/dist/katex.min.css'
 import MathText from '../components/MathText'
+import PrintExam from '../print/PrintExam.jsx'
+import CustomDropdown from '../components/CustomDropdown'
 import { toFarsiNumber, subjectFa } from '../utils/faNumbers'
+import { IRAN_CURRICULUM_DATA } from '../lib/curriculum/iranHighSchoolCurriculum'
+import { sanitizeSvg } from '../utils/svgSanitize'
 import client, { friendlyError } from '../api/client'
 
 const FIELDS = [
@@ -90,196 +90,28 @@ const subjectsFor = (field, grade) => {
   return dedupeById([...EXPERIMENTAL_SUBJECTS, ...EXPERIMENTAL_SUBJECTS, ...EXPERIMENTAL_SUBJECTS])
 }
 
-// درخت سرفصل‌های رسمی نظام جدید ایران (پایه -> درس -> فصل -> [مباحث])
-const CURRICULUM_TREE = {
-  "دوازدهم": {
-    "حسابان ۲": {
-      "فصل ۱: تابع": ["تبدیل نمودارها", "تابع درجه ۳", "یکنواختی", "بخش‌پذیری"],
-      "فصل ۲: مثلثات": ["تناوب", "تابع تانژانت", "معادلات مثلثاتی"],
-      "فصل ۳: حد": ["حدهای نامتناهی", "حد در بی‌نهایت"],
-      "فصل ۴: مشتق": ["مفهوم مشتق", "مشتق‌پذیری", "آهنگ تغییر"],
-      "فصل ۵: کاربرد مشتق": ["اکسترمم‌های تابع", "بهینه‌سازی"]
-    },
-    "هندسه ۳": {
-      "فصل ۱: ماتریس": ["ماتریس و اعمال روی آن", "دترمینان", "دستگاه معادلات خطی"],
-      "فصل ۲: مقاطع مخروطی": ["آشنایی با مقاطع", "دایره", "بیضی", "سهمی"],
-      "فصل ۳: بردارها": ["معرفی فضای R3", "ضرب داخلی", "ضرب خارجی"]
-    },
-    "ریاضیات گسسته": {
-      "فصل ۱: آشنایی با نظریهٔ اعداد": ["بخش‌پذیری و تقسیم", "هم‌نهشتی", "معادلات سیاله خطی"],
-      "فصل ۲: گراف و مدل‌سازی": ["معرفی گراف", "مدل‌سازی با گراف", "گراف‌های اویلری و همیلتونی"],
-      "فصل ۳: ترکیبیات (شمارش)": ["مبانی شمارش", "اصل شمول و عدم شمول", "اصل لانهٔ کبوتری"]
-    },
-    "فیزیک ۳": {
-      "فصل ۱: حرکت بر خط راست": ["شناخت حرکت", "حرکت با سرعت ثابت", "حرکت با شتاب ثابت"],
-      "فصل ۲: دینامیک": ["قوانین حرکت نیوتون", "معرفی نیروهای خاص", "تکانه و قانون دوم نیوتون"],
-      "فصل ۳: نوسان و امواج": ["نوسان دوره‌ای و حرکت هماهنگ ساده", "موج و انواع آن", "بازتاب و شکست موج"],
-      "فصل ۴: فیزیک اتمی و هسته‌ای": ["اثر فوتوالکتریک و طیف اتمی", "مدل اتمی بور", "فیزیک هسته‌ای و واپاشی"]
-    },
-    "شیمی ۳": {
-      "فصل ۱: مولکول‌ها در خدمت تندرستی": ["پاک‌کننده‌ها و اسید و باز آرنیوس", "درجهٔ یونش و ثابت تعادل اسیدی", "پی‌اچ و واکنش خنثی‌شدن"],
-      "فصل ۲: آسایش و رفاه در سایهٔ شیمی": ["الکتروشیمی و عدد اکسایش", "سلول‌های گالوانی و پتانسیل استاندارد", "الکترولیز، آبکاری و خوردگی"],
-      "فصل ۳: شیمی جلوه‌ای از هنر، زیبایی و ماندگاری": ["انواع جامدها (کووالانسی، یونی، مولکولی، فلزی)", "قطبیت مولکولی و نیروهای بین‌مولکولی"],
-      "فصل ۴: شیمی، راهی به سوی آینده‌ای روشن‌تر": ["تعادل شیمیایی و اصل لوشاتلیه", "کاتالیزگرها و سنتز آمونیاک"]
-    },
-    "زیست‌شناسی ۳": {
-      "فصل ۱: مولکول‌های اطلاعاتی": ["نوکلئیک‌اسیدها و همانندسازی دنا", "پروتئین‌ها و ساختار آنزیم‌ها"],
-      "فصل ۲: جریان اطلاعات در یاخته": ["رونویسی", "ترجمه", "تنظیم بیان ژن"],
-      "فصل ۳: انتقال اطلاعات در نسل‌ها": ["مفاهیم پایهٔ وراثت", "الگوهای وراثتی", "بیماری‌های وراثتی"],
-      "فصل ۴: تغییر در اطلاعات وراثتی": ["جهش‌های ژنی و کروموزومی", "تغییر در جمعیت‌ها و گونه‌زایی"],
-      "فصل ۵: از ماده به انرژی": ["تنفس یاخته‌ای هوازی", "تخمیر و تنفس بی‌هوازی"],
-      "فصل ۶: از انرژی به ماده": ["واکنش‌های نوری فتوسنتز", "چرخهٔ کالوین و فتوسنتز در شرایط دشوار"]
-    },
-    "ریاضی ۳": {
-      "فصل ۱: تابع": ["توابع چندجمله‌ای", "ترکیب توابع", "وارون تابع"],
-      "فصل ۲: مثلثات": ["تناوب و تابع تانژانت", "معادلات مثلثاتی"],
-      "فصل ۳: حد بی‌نهایت و حد در بی‌نهایت": ["حدهای نامتناهی", "حد در بی‌نهایت و مجانب"],
-      "فصل ۴: مشتق": ["مفهوم مشتق و خط مماس", "قواعد مشتق‌گیری"],
-      "فصل ۵: کاربرد مشتق": ["نقاط بحرانی و اکسترمم‌ها", "بهینه‌سازی"],
-      "فصل ۶: هندسه": ["مقاطع مخروطی", "دایره و بیضی"],
-      "فصل ۷: احتمال": ["احتمال شرطی", "قانون احتمال کل"]
-    }
-  },
-  "یازدهم": {
-    "حسابان ۱": {
-      "فصل ۱: جبر و معادله": ["دنباله‌های حسابی و هندسی", "معادلات درجهٔ دوم و گویا", "مجموع جملات دنباله"],
-      "فصل ۲: تابع": ["دامنه و برد توابع", "توابع یک‌به‌یک و وارون", "اعمال جبری روی توابع"],
-      "فصل ۳: مثلثات": ["واحد رادیان", "نسبت‌های مثلثاتی مجموع و تفاضل", "توابع مثلثاتی"],
-      "فصل ۴: نمایی و لگاریتمی": ["تابع نمایی و ویژگی‌ها", "لگاریتم و قوانین آن", "معادلات نمایی و لگاریتمی"],
-      "فصل ۵: حد و پیوستگی": ["مفهوم حد و قضایای حد", "رفع ابهام حدی", "پیوستگی تابع"]
-    },
-    "هندسه ۲": {
-      "فصل ۱: دایره": ["زاویه‌ها در دایره", "طول مماس و قوت نقطه", "چهارضلعی محاطی و محیطی"],
-      "فصل ۲: تبدیل‌های هندسی و کاربردها": ["انتقال، تقارن و دوران", "تجانس و تشابه"],
-      "فصل ۳: روابط طولی در مثلث": ["قضایای سینوس‌ها و کسینوس‌ها", "میانه، نیمساز و ارتفاع در مثلث"]
-    },
-    "آمار و احتمال": {
-      "فصل ۱: آشنایی با مبانی ریاضیات": ["گزاره‌ها و ترکیب گزاره‌ها", "استدلال ریاضی و سورها", "نظریهٔ مجموعه‌ها"],
-      "فصل ۲: احتمال": ["فضای نمونه‌ای و پیشامد", "احتمال شرطی و پیشامدهای مستقل", "قانون احتمال کل و قضیهٔ بیز"],
-      "فصل ۳: آمار توصیفی": ["شاخص‌های گرایش به مرکز", "شاخص‌های پراکندگی و نمودار جعبه‌ای"],
-      "فصل ۴: آمار استنباطی": ["جامعه و نمونه", "فاصلهٔ اطمینان و برآورد"]
-    },
-    "فیزیک ۲": {
-      "فصل ۱: الکتریسیتهٔ ساکن": ["بار الکتریکی و قانون کولن", "میدان الکتریکی", "پتانسیل الکتریکی و خازن"],
-      "فصل ۲: جریان الکتریکی و مدارهای جریان مستقیم": ["جریان و مقاومت الکتریکی (قانون اهم)", "نیروی محرکه و توان در مدار", "ترکیب مقاومت‌ها"],
-      "فصل ۳: مغناطیس و القای الکترومغناطیسی": ["مغناطیس و نیروی مغناطیسی", "شار مغناطیسی و قانون فارادی", "قانون لنز و جریان متناوب"]
-    },
-    "شیمی ۲": {
-      "فصل ۱: قدر هدایای زمینی را بدانیم": ["الگوها و روندهای تناوبی", "آرایش الکترونی عناصر واسطه", "شیمی آلی و هیدروکربن‌ها"],
-      "فصل ۲: در پی غذای سالم": ["ترموشیمی و آنتالپی واکنش", "قانون هس و آنتالپی پیوند", "سینتیک و سرعت واکنش"],
-      "فصل ۳: پوشاک، نیازی پایان‌ناپذیر": ["پلیمرها و درشت‌مولکول‌ها", "الکل‌ها، اسیدهای آلی و استرها", "پلی‌استرها و پلی‌آمیدها"]
-    },
-    "زیست‌شناسی ۲": {
-      "فصل ۱: تنظیم عصبی": ["یاخته‌های بافت عصبی و پتانسیل عمل", "دستگاه عصبی مرکزی و محیطی"],
-      "فصل ۲: حواس": ["گیرنده‌های حسی", "بینایی، شنوایی و تعادل"],
-      "فصل ۳: دستگاه حرکتی": ["استخوان‌ها و اسکلت", "ماهیچه‌ها و مکانیسم انقباض"],
-      "فصل ۴: تنظیم شیمیایی": ["غدد درون‌ریز و هورمون‌ها", "بازخوردهای هورمونی"],
-      "فصل ۵: ایمنی": ["خطوط دفاع غیراختصاصی", "ایمنی اختصاصی (لنفوسیت‌ها)"],
-      "فصل ۶: تقسیم یاخته": ["چرخهٔ یاخته‌ای و میتوز", "میوز و تولید گامت"],
-      "فصل ۷: تولیدمثل": ["دستگاه تولیدمثل در انسان", "رشد و نمو جنین"],
-      "فصل ۸: تولیدمثل نهاندانگان": ["تولیدمثل غیرجنسی و جنسی در گیاهان", "تشکیل دانه و میوه"]
-    },
-    "ریاضی ۲": {
-      "فصل ۱: هندسهٔ تحلیلی و جبر": ["معادلهٔ خط و فاصله", "معادلات درجهٔ دوم"],
-      "فصل ۲: هندسه": ["قضیهٔ تالس و تشابه", "روابط طولی در مثلث"],
-      "فصل ۳: تابع": ["توابع گویا و رادیکالی", "توابع یک‌به‌یک و وارون"],
-      "فصل ۴: مثلثات": ["رادیان و دایرهٔ مثلثاتی", "نمودارهای مثلثاتی"],
-      "فصل ۵: توابع نمایی و لگاریتمی": ["تابع نمایی و ویژگی‌ها", "لگاریتم و معادلات لگاریتمی"],
-      "فصل ۶: حد و پیوستگی": ["مفهوم حد", "محاسبهٔ حد توابع", "پیوستگی"],
-      "فصل ۷: احتمال": ["احتمال شرطی", "پیشامدهای مستقل"]
-    }
-  },
-  "دهم": {
-    "ریاضی ۱": {
-      "فصل ۱: مجموعه، الگو و دنباله": ["مجموعه‌های متناهی و نامتناهی", "متمم و اعمال روی مجموعه‌ها", "الگو و دنبالهٔ حسابی و هندسی"],
-      "فصل ۲: مثلثات": ["نسبت‌های مثلثاتی زاویه‌های حاده", "دایرهٔ مثلثاتی", "روابط بین نسبت‌های مثلثاتی"],
-      "فصل ۳: توان‌های گویا و عبارت‌های جبری": ["ریشه و توان گویا", "اتحادها و تجزیه", "گویا کردن مخرج"],
-      "فصل ۴: معادله‌ها و نامعادله‌ها": ["معادلهٔ درجهٔ دوم و روش‌های حل", "سهمی و تعیین علامت", "نامعادله‌ها و قدرمطلق"],
-      "فصل ۵: تابع": ["مفهوم تابع و بازنمایی‌ها", "دامنه و برد تابع", "توابع خطی و درجهٔ دوم"],
-      "فصل ۶: شمارش، بدون شمردن": ["اصول شمارش (جمع و ضرب)", "جایگشت", "ترکیب"],
-      "فصل ۷: آمار و احتمال": ["گردآوری داده‌ها و نمودارها", "فضای نمونه‌ای و محاسبهٔ احتمال"]
-    },
-    "هندسه ۱": {
-      "فصل ۱: ترسیم‌های هندسی و استدلال": ["مکان هندسی و ترسیم‌ها", "استدلال استنتاجی", "هم‌نهشتی مثلث‌ها"],
-      "فصل ۲: قضیهٔ تالس، تشابه و کاربردها": ["نسبت و تناسب در هندسه", "قضیهٔ تالس و عکس آن", "تشابه مثلث‌ها"],
-      "فصل ۳: چندضلعی‌ها": ["ویژگی‌های زاویه‌ای چندضلعی‌ها", "چهارضلعی‌های خاص", "مساحت چندضلعی‌ها"],
-      "فصل ۴: تجسم فضایی": ["خط و صفحه در فضا", "حجم‌های هندسی (منشور، هرم، کره)"]
-    },
-    "فیزیک ۱": {
-      "فصل ۱: فیزیک و اندازه‌گیری": ["مدل‌سازی در فیزیک", "کمیت‌های اصلی و فرعی و تبدیل یکا", "چگالی و دقت اندازه‌گیری"],
-      "فصل ۲: ویژگی‌های فیزیکی مواد": ["حالت‌های ماده و نیروهای بین‌مولکولی", "فشار در شاره‌ها و لولهٔ یو شکل", "اصل پاسکال، ارشمیدس و برنولی"],
-      "فصل ۳: کار، انرژی و توان": ["انرژی جنبشی و قضیهٔ کار و انرژی", "کار نیروی وزن و انرژی پتانسیل", "پایستگی انرژی مکانیکی و توان"],
-      "فصل ۴: دما و گرما": ["دما و دماسنجی", "انبساط گرمایی", "گرما، ظرفیت گرمایی و تغییر حالت", "قانون اول ترمودینامیک"]
-    },
-    "شیمی ۱": {
-      "فصل ۱: کیهان زادگاه الفبای هستی": ["ایزوتوپ و جرم اتمی میانگین", "جدول تناوبی و مول", "طیف نشری خطی و آرایش الکترونی", "پیوند یونی و کووالانسی"],
-      "فصل ۲: ردپای گازها در زندگی": ["اجزای هوا و اکسایش", "ساختار لوئیس و استوکیومتری گازها", "اثر گلخانه‌ای و اوزون"],
-      "فصل ۳: آب، آهنگ زندگی": ["غلظت محلول‌ها (مولاریته و درصد جرمی)", "انحلال‌پذیری و نیروهای بین‌مولکولی", "خواص غیرعادی آب"]
-    },
-    "زیست‌شناسی ۱": {
-      "فصل ۱: دنیای زنده": ["ویژگی‌های جانداران و سطوح سازمان‌یابی", "مولکول‌های زیستی و یاخته"],
-      "فصل ۲: گوارش و جذب مواد": ["ساختار و عملکرد لولهٔ گوارش", "جذب مواد و تنظیم گوارش"],
-      "فصل ۳: تبادلات گازی": ["سازوکار دستگاه تنفس در انسان", "حمل گازها در خون"],
-      "فصل ۴: گردش مواد در بدن": ["قلب و چرخهٔ ضربان قلب", "رگ‌ها، خون و دستگاه لنفی"],
-      "فصل ۵: تنظیم اسمزی و دفع مواد زائد": ["ساختار کلیه و نفرون", "تشکیل ادرار و هم‌ایستایی"],
-      "فصل ۶: از یاخته تا گیاه": ["ویژگی‌های یاختهٔ گیاهی", "بافت‌ها و اندام‌های گیاهی"],
-      "فصل ۷: جذب و انتقال مواد در گیاهان": ["جذب آب و مواد معدنی در ریشه", "انتقال در آوندهای چوبی و آبکشی"]
-    }
-  }
-}
-
-// نگاشت (پایه، رشته، شناسهٔ درس) به کلیدهای کتاب درسی در CURRICULUM_TREE
-const SUBJECT_BOOK_KEYS = {
-  '10': {
-    math: 'ریاضی ۱',
-    geometry: 'هندسه ۱',
-    physics: 'فیزیک ۱',
-    chemistry: 'شیمی ۱',
-    biology: 'زیست‌شناسی ۱',
-  },
-  '11': {
-    calculus: 'حسابان ۱',
-    math: 'ریاضی ۲',
-    geometry: 'هندسه ۲',
-    statistics: 'آمار و احتمال',
-    physics: 'فیزیک ۲',
-    chemistry: 'شیمی ۲',
-    biology: 'زیست‌شناسی ۲',
-  },
-  '12': {
-    calculus: 'حسابان ۲',
-    math: 'ریاضی ۳',
-    geometry: 'هندسه ۳',
-    discrete: 'ریاضیات گسسته',
-    physics: 'فیزیک ۳',
-    chemistry: 'شیمی ۳',
-    biology: 'زیست‌شناسی ۳',
-  },
-}
-const GRADE_ID_TO_FA = { '10': 'دهم', '11': 'یازدهم', '12': 'دوازدهم', دهم: 'دهم', یازدهم: 'یازدهم', دوازدهم: 'دوازدهم' }
+// فصل‌ها و ریزمباحث هر درس — مستقیماً از درختِ رسمیِ کتاب‌های درسی چاپ ۱۴۰۵
+// (منبعِ حقیقت: lib/curriculum/iranHighSchoolCurriculum.js — همگام با بقیهٔ سامانه)
+const bookSlug = (bookId) => bookId.replace(/-exp$/, '').replace(/-(10|11|12)$/, '')
 
 const getSubjectChaptersMap = (grade, field, subjectId) => {
+  const major = field === 'tajrobi' ? 'experimental' : 'mathematics'
   const isComprehensive = grade === 'comprehensive' || grade === 'جامع'
-  if (!isComprehensive) {
-    const gFa = GRADE_ID_TO_FA[grade] || 'دوازدهم'
-    const gKey = gFa === 'دهم' ? '10' : gFa === 'یازدهم' ? '11' : '12'
-    const bookKey = SUBJECT_BOOK_KEYS[gKey]?.[subjectId]
-    return (bookKey && CURRICULUM_TREE[gFa]?.[bookKey]) || {}
-  }
-  // در حالت «جامع»، فصول هر سه پایه برای آن درس تجمیع می‌شوند
-  const merged = {}
-  for (const [gKey, gFa] of [['10', 'دهم'], ['11', 'یازدهم'], ['12', 'دوازدهم']]) {
-    if (field === 'math' && subjectId === 'math' && gKey !== '10') continue
-    const bookKey = SUBJECT_BOOK_KEYS[gKey]?.[subjectId]
-    const chaptersObj = bookKey ? CURRICULUM_TREE[gFa]?.[bookKey] : null
-    if (!chaptersObj) continue
-    const multiGrade = ['geometry', 'physics', 'chemistry', 'biology', 'calculus'].includes(subjectId) || (field === 'tajrobi' && subjectId === 'math')
-    for (const [chTitle, subs] of Object.entries(chaptersObj)) {
-      const displayChapter = multiGrade ? `${bookKey} — ${chTitle}` : chTitle
-      merged[displayChapter] = subs
+  const grades = isComprehensive ? [10, 11, 12] : [Number(grade)]
+  const books = IRAN_CURRICULUM_DATA.filter(
+    (book) => grades.includes(book.grade) && book.majors.includes(major) && bookSlug(book.id) === subjectId,
+  )
+  const chaptersMap = {}
+  const multiBook = books.length > 1
+  for (const book of books) {
+    for (const chapter of book.chapters) {
+      // اگر یک درس در چند پایه کتاب داشته باشد (حالت جامع)، عنوانِ کتاب
+      // پیشوندِ فصل می‌شود تا فصل‌های هم‌نامِ پایه‌های مختلف ادغام نشوند
+      const chapterTitle = multiBook ? `${book.title} — ${chapter.title}` : chapter.title
+      chaptersMap[chapterTitle] = chapter.concepts.map((concept) => concept.title)
     }
   }
-  return merged
+  return chaptersMap
 }
 
 const SUBJECT_DIFFICULTY_OPTIONS = ['آسان', 'متوسط', 'سخت', 'کنکوری']
@@ -316,14 +148,7 @@ const QUESTION_TYPES = [
 ]
 const QUESTION_TYPE_LABELS = Object.fromEntries(QUESTION_TYPES.map((t) => [t.id, t.label]))
 
-const TIME_PRESETS = [45, 60, 75, 100, 120]
-const DIFFICULTY_OPTIONS = [
-  { id: 'easy', label: 'آسان', desc: 'سؤال‌های مستقیم و پایه‌ای', Icon: Smile },
-  { id: 'medium', label: 'متوسط', desc: 'استاندارد کنکور', Icon: Meh },
-  { id: 'hard', label: 'سخت', desc: 'عمیق و تحلیلی', Icon: Flame },
-  { id: 'challenging', label: 'چالش‌برانگیز', desc: 'بالاتر از کنکور', Icon: Rocket },
-]
-const DIFFICULTY_LABELS = Object.fromEntries(DIFFICULTY_OPTIONS.map((d) => [d.id, d.label]))
+const TIME_PRESETS = [45, 60, 75, 90, 120]
 
 const DRAFT_KEY = 'fahmyar_exam_drafts'
 
@@ -366,11 +191,15 @@ export default function ExamBuilder({ embedded = false }) {
     return init
   })
   const [expandedChapters, setExpandedChapters] = useState({})
-  const [aiPercentage, setAiPercentage] = useState(100) // درصد سؤالات تولیدی هوش مصنوعی؛ بقیه = بانک آزمون
+  // آکاردئون درس‌ها در گام ۲ — پیش‌فرض: همهٔ کارت‌های درس بسته‌اند
+  const [expandedSubjects, setExpandedSubjects] = useState({})
+  // تعداد سؤال‌های تألیفیِ هوش مصنوعی (بقیه از بانک آزمون) — اسلایدرِ گسسته با گام ۱
+  // پیش‌فرض: همهٔ سؤال‌ها تألیفی (معادل ۱۰۰٪ قبلی)
+  const [aiCount, setAiCount] = useState(() => subjectsFor(loadField(), loadGrade()).length * 2)
   const [questionType, setQuestionType] = useState('mixed')
   const [customPrompt, setCustomPrompt] = useState('')
-  const [difficulty, setDifficulty] = useState('medium')
   const [duration, setDuration] = useState(75)
+  const [customDuration, setCustomDuration] = useState('')
   const [title, setTitle] = useState('')
   const [schoolName, setSchoolName] = useState(() => {
     try {
@@ -384,11 +213,39 @@ export default function ExamBuilder({ embedded = false }) {
   const [step, setStep] = useState('form')                     // form | preview
   const [questions, setQuestions] = useState([])
   const [generating, setGenerating] = useState(false)
-  const [downloading, setDownloading] = useState(false)
+  const [generatingMessage, setGeneratingMessage] = useState('')
+  const [printing, setPrinting] = useState(false)
   const [progressPercent, setProgressPercent] = useState(0)
-  const [pdfUrl, setPdfUrl] = useState(null)
+  // دادهٔ برگهٔ چاپی — به‌محضِ ست‌شدن، PrintExam در portal مانت و دیالوگِ چاپِ مرورگر باز می‌شود
+  const [printDoc, setPrintDoc] = useState(null)
   const [notice, setNotice] = useState('')
   const [drafts, setDrafts] = useState(loadDrafts)             // پیش‌نویس‌های قدیمی (فقط مشاهده/حذف)
+
+  // ── تاریخچهٔ آزمون‌های آفلاین (آرشیو سمت سرور) ──
+  const [archive, setArchive] = useState([])
+  const [archiveLoading, setArchiveLoading] = useState(false)
+  const [savingArchive, setSavingArchive] = useState(false)
+  // شناسهٔ رکوردِ آرشیوِ آزمونِ فعال — با وجودِ آن، ذخیرهٔ بعدی «آپدیت» است نه رکوردِ تازه
+  const currentArchiveIdRef = useRef('')
+  // تب فعالِ کادرِ چسبانِ سایدبار: «build» (مشخصات و تولید) یا «history» (تاریخچه آزمون‌ها)
+  const [sidebarTab, setSidebarTab] = useState('build')
+
+  // ── مودال «افزودن سؤال جدید» به آزمونِ در حال پیش‌نمایش ──
+  const [addModalOpen, setAddModalOpen] = useState(false)
+  const [addLoading, setAddLoading] = useState(false)
+  const [addForm, setAddForm] = useState({ subject: '', topic: '', difficulty: 'متوسط', count: 1, aiCount: 1 })
+  // مبحث‌های درسِ انتخاب‌شده در مودال — از درخت رسمی سرفصل‌ها (همان قالبِ «فصل — ریزمبحث» گام ۱)
+  const addChaptersMap = useMemo(
+    () => (addForm.subject ? getSubjectChaptersMap(grade, field, addForm.subject) : {}),
+    [addForm.subject, grade, field],
+  )
+  const addTopicOptions = useMemo(() => {
+    const set = new Set()
+    Object.entries(addChaptersMap).forEach(([chapterTitle, subtopics]) => {
+      subtopics.forEach((st) => set.add(`${chapterTitle} — ${st}`))
+    })
+    return [...set]
+  }, [addChaptersMap])
 
   const syncConfigs = (ids) =>
     setSubjectConfigs((prev) => {
@@ -444,8 +301,10 @@ export default function ExamBuilder({ embedded = false }) {
     })
   const toggleChapterExpanded = (subjectId, chapterTitle) => {
     const key = `${subjectId}::${chapterTitle}`
-    setExpandedChapters((prev) => ({ ...prev, [key]: !(prev[key] ?? true) }))
+    setExpandedChapters((prev) => ({ ...prev, [key]: !(prev[key] ?? false) }))
   }
+  const toggleSubjectExpanded = (id) =>
+    setExpandedSubjects((prev) => ({ ...prev, [id]: !(prev[id] ?? false) }))
   const toggleSubTopic = (id, subTopicLabel) =>
     setSubjectConfigs((prev) => {
       const cur = prev[id] ?? { count: 2, difficulty: 'متوسط', subTopics: [], topics: [] }
@@ -482,6 +341,12 @@ export default function ExamBuilder({ embedded = false }) {
   const allSelectedSubTopics = subjectConfigsPayload.flatMap((c) => c.subTopics)
   const totalCount = subjectConfigsPayload.reduce((sum, c) => sum + c.count, 0)
 
+  // اسلایدرِ منبع، گسسته است: مستقیماً «تعداد» سؤال تألیفی را کنترل می‌کند (گام ۱
+  // از ۰ تا totalCount) تا برای هیچ ترکیبی درصد اعشاریِ ناممکن تولید نشود
+  // (مثلاً ۲۰٪ از ۱ سؤال). درصدِ معادل برای سرور گرد می‌شود؛ ai_ratio سرور int است.
+  const safeAiCount = Math.max(0, Math.min(aiCount, totalCount))
+  const aiPercentage = totalCount > 0 ? Math.round((safeAiCount / totalCount) * 100) : 100
+
   // ── شمارندهٔ درصدیِ پیشرفت (منحنیِ مجانبی) ──
   //
   // منطق قبلی یک منحنیِ زمان‌محور بود که در ثانیهٔ ۴۰ به سقفِ ثابتِ ۹۵٪ می‌رسید و
@@ -503,13 +368,27 @@ export default function ExamBuilder({ embedded = false }) {
     return () => window.clearInterval(timer)
   }, [generating])
 
-  // هر تغییری در لیست سؤال‌ها، PDF قبلی را باطل می‌کند
+  // پس از مانتِ برگهٔ چاپی، پس از آماده‌شدنِ فونت‌ها، window.print() دیالوگِ
+  // استانداردِ چاپِ مرورگر (با گزینهٔ Save as PDF) را باز می‌کند؛ با بستنِ
+  // دیالوگ (afterprint) برگه از DOM برداشته می‌شود.
   useEffect(() => {
-    setPdfUrl((prev) => {
-      if (prev) URL.revokeObjectURL(prev)
-      return null
-    })
-  }, [questions])
+    if (!printDoc) return undefined
+    let cancelled = false
+    const openPrint = () => {
+      if (!cancelled) window.print()
+    }
+    const timer = window.setTimeout(() => {
+      if (document.fonts?.ready) document.fonts.ready.then(openPrint, openPrint)
+      else openPrint()
+    }, 80)
+    const handleAfterPrint = () => setPrintDoc(null)
+    window.addEventListener('afterprint', handleAfterPrint)
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+      window.removeEventListener('afterprint', handleAfterPrint)
+    }
+  }, [printDoc])
 
   const removeDraft = (id) => {
     const next = drafts.filter((d) => d.id !== id)
@@ -518,6 +397,85 @@ export default function ExamBuilder({ embedded = false }) {
       localStorage.setItem(DRAFT_KEY, JSON.stringify(next))
     } catch {
       /* فضای ذخیره در دسترس نیست */
+    }
+  }
+
+  // ── تاریخچهٔ آزمون‌های آفلاین: بارگذاری، ذخیرهٔ خودکار، بازخوانی و حذف ──
+  // بارگذاریِ مجددِ تاریخچه از سرور (پس از ذخیره/حذف هم صدا زده می‌شود تا لیست در جا آپدیت شود)
+  const fetchOfflineHistory = async () => {
+    setArchiveLoading(true)
+    try {
+      const { data } = await client.get('/api/teacher/offline-exams')
+      setArchive(Array.isArray(data?.exams) ? data.exams : [])
+    } catch (error) {
+      // تاریخچه جنبهٔ کمکی دارد؛ خطا جریانِ کار را قطع نمی‌کند ولی باید در کنسول دیده شود
+      console.error('[exam-history] بارگذاری تاریخچه ناموفق بود:', error)
+    } finally {
+      setArchiveLoading(false)
+    }
+  }
+
+  // بارگذاریِ فهرستِ تاریخچه هنگام مانتِ صفحه
+  useEffect(() => {
+    fetchOfflineHistory()
+  }, [])
+
+  // ذخیرهٔ خودکار/دستیِ آزمونِ فعال در تاریخچه. اگر رکوردی از قبل وجود داشته باشد
+  // «آپدیت» می‌شود؛ پس از موفقیت، فهرستِ تاریخچه بلافاصله رفرش می‌شود.
+  const saveToOfflineHistory = async (questionsList, { showSuccess = false } = {}) => {
+    if (!questionsList || questionsList.length === 0) return
+    setSavingArchive(true)
+    try {
+      const gradeLabel = grade === 'comprehensive' ? 'جامع' : `پایهٔ ${GRADE_LABELS[grade] || grade}`
+      const { data } = await client.post('/api/teacher/offline-exams/save', {
+        id: currentArchiveIdRef.current,
+        title: title.trim() || `آزمون ${subjectsLabel} — ${gradeLabel}`,
+        grade,
+        subject: subjectsLabel,
+        duration_minutes: duration,
+        total_questions: questionsList.length,
+        questions: questionsList,
+      })
+      if (data?.exam?.id) currentArchiveIdRef.current = data.exam.id
+      // رفرشِ فوریِ لیستِ سمت راست
+      fetchOfflineHistory()
+      if (showSuccess) setNotice('✓ نسخهٔ فعلی آزمون در تاریخچه ذخیره شد')
+    } catch (error) {
+      // ذخیرهٔ تاریخچه اختیاری است و جریانِ کار را قطع نمی‌کند، اما علت باید مشخص شود
+      console.error('[exam-history] ذخیره در تاریخچه ناموفق بود:', error)
+      setNotice(`⚠️ ذخیره در تاریخچه انجام نشد: ${friendlyError(error)}`)
+    } finally {
+      setSavingArchive(false)
+    }
+  }
+
+  // بازخوانیِ یک آزمون از تاریخچه: سؤال‌ها مستقیماً در پیش‌نمایشِ فعال لود می‌شوند
+  // تا دبیر بتواند جابه‌جا/کم‌وزیاد کند و دوباره چاپ کند (KaTeX هم دوباره رندر می‌شود).
+  const loadArchiveExam = async (id) => {
+    try {
+      const { data } = await client.get(`/api/teacher/offline-exams/${id}`)
+      const list = Array.isArray(data?.questions) ? data.questions : []
+      if (list.length === 0) {
+        setNotice('⚠️ این آزمونِ ذخیره‌شده سؤالِ قابل نمایشی ندارد.')
+        return
+      }
+      currentArchiveIdRef.current = id
+      setQuestions(list)
+      setStep('preview')
+      window.scrollTo({ top: 0, behavior: 'smooth' })
+    } catch (error) {
+      setNotice(`⚠️ ${friendlyError(error)}`)
+    }
+  }
+
+  const removeArchiveExam = async (id) => {
+    if (!window.confirm('این آزمون از تاریخچه حذف شود؟')) return
+    try {
+      await client.delete(`/api/teacher/offline-exams/${id}`)
+      if (currentArchiveIdRef.current === id) currentArchiveIdRef.current = ''
+      fetchOfflineHistory()
+    } catch (error) {
+      setNotice(`⚠️ ${friendlyError(error)}`)
     }
   }
 
@@ -552,33 +510,53 @@ export default function ExamBuilder({ embedded = false }) {
       ai_percentage: aiPercentage,
       topic: null,
       question_type: questionType,
-      difficulty,
+      difficulty: 'medium',
       count: totalCount,
       custom_prompt: customPrompt.trim(),
     }
-    console.log('Generating exam with payload:', payload)
 
     // مودال باید بدون تأخیر باز شود
     setNotice('')
     setProgressPercent(5)
     setGenerating(true)
+    setGeneratingMessage('در حال اتصال به موتور هوش مصنوعی...')
+
+    // پیام‌های پویا در طول تولید
+    const messages = [
+      'در حال نگارش سوالات، گزینه‌ها و تحلیل دام‌های آموزشی...',
+      'بررسی کیفیت سوالات و اصلاح فرمول‌های ریاضی...',
+      'تقریباً تمام شد، لحظه‌ای دیگر شکیبا باشید...',
+    ]
+    let msgIndex = 0
+    const msgTimer = setInterval(() => {
+      setGeneratingMessage(messages[msgIndex % messages.length])
+      msgIndex++
+    }, 8000) // هر ۸ ثانیه پیام عوض شود
+
     try {
       const { data } = await client.post(
         '/api/teacher/generate-exam-preview',
         payload,
-        { timeout: 180000 },
+        { timeout: 240000 }, // افزایش به ۴ دقیقه برای حاشیه‌ی ایمنی
       )
+      clearInterval(msgTimer)
       const list = Array.isArray(data?.questions) ? data.questions : []
       if (list.length === 0) {
         setNotice('⚠️ هوش مصنوعی سؤالِ معتبری برنگرداند؛ دوباره تلاش کنید.')
         setProgressPercent(0)
+        setGeneratingMessage('')
         return
       }
       setProgressPercent(100)
+      setGeneratingMessage(`✅ ${list.length} سؤال با موفقیت تولید شد`)
       setQuestions(list)
       setStep('preview')
       window.scrollTo({ top: 0, behavior: 'smooth' })
+      // آزمون تازه است → رکوردِ جدید در تاریخچه؛ ذخیرهٔ خودکار در پس‌زمینه
+      currentArchiveIdRef.current = ''
+      saveToOfflineHistory(list)
     } catch (error) {
+      clearInterval(msgTimer)
       let message = friendlyError(error)
       try {
         if (typeof error?.response?.data?.detail === 'string') message = error.response.data.detail
@@ -587,6 +565,7 @@ export default function ExamBuilder({ embedded = false }) {
       }
       setNotice(`⚠️ ${message}`)
       setProgressPercent(0)
+      setGeneratingMessage('')
     } finally {
       setGenerating(false)
     }
@@ -608,25 +587,112 @@ export default function ExamBuilder({ embedded = false }) {
       return next
     })
 
-  // ── مرحلهٔ ۲ → تأیید و دانلود PDF نهایی (تگ منبع در PDF چاپ نمی‌شود) ──
-  const confirmAndDownload = async () => {
-    if (questions.length === 0) return setNotice('⚠️ حداقل یک سؤال باید باقی بماند.')
+  // ── افزودن سؤال جدید به آزمونِ در حال پیش‌نمایش (بدون تولید مجدد کل آزمون) ──
+  const openAddQuestionModal = () => {
+    const firstSubject = selectedOptions[0]?.id ?? availableSubjects[0]?.id ?? ''
+    setAddForm((prev) => ({
+      ...prev,
+      subject: prev.subject || firstSubject,
+      topic: '',
+      count: 1,
+      aiCount: 1,
+    }))
+    setAddModalOpen(true)
+  }
+
+  const addQuestionsToExam = async () => {
+    const subject = addForm.subject
+    if (!subject) {
+      setNotice('⚠️ لطفاً درس سؤال جدید را انتخاب کنید.')
+      return
+    }
+    const count = Math.max(1, Math.min(20, Number(addForm.count) || 1))
+    // منبع سؤال جدید از اسلایدرِ گسستهٔ مودال — درصد معادل گردشده برای سرور
+    const addAiCount = Math.max(0, Math.min(addForm.aiCount, count))
+    const addAiPercentage = Math.round((addAiCount / count) * 100)
+    const topic = addForm.topic
+    const payload = {
+      field,
+      grade,
+      subjects: [subject],
+      subject_configs: [
+        {
+          subject,
+          count,
+          difficulty: addForm.difficulty || 'متوسط',
+          subTopics: topic ? [topic] : [],
+          topics: topic ? [topic] : [],
+        },
+      ],
+      subTopics: topic ? [topic] : [],
+      ai_ratio: addAiPercentage,
+      ai_percentage: addAiPercentage,
+      topic: null,
+      question_type: questionType,
+      difficulty: 'medium',
+      count,
+      custom_prompt: customPrompt.trim(),
+    }
+    setAddLoading(true)
     setNotice('')
-    setDownloading(true)
     try {
       const { data } = await client.post(
-        '/api/teacher/generate-exam-pdf',
-        {
-          title: title.trim(),
-          school_name: schoolName.trim() || 'مدرسهٔ نمونه',
+        '/api/teacher/generate-exam-preview',
+        payload,
+        { timeout: 240000 },
+      )
+      const list = Array.isArray(data?.questions) ? data.questions : []
+      if (list.length === 0) {
+        setNotice('⚠️ هوش مصنوعی سؤالِ معتبری برنگرداند؛ دوباره تلاش کنید.')
+        return
+      }
+      // id سؤال‌های تازه را بازتخصیص می‌کنیم تا با idهای ترتیبیِ سؤال‌های موجود تداخل نکنند
+      // (بک‌اند id هر پاسخ را از ۱ می‌سازد)؛ حذف/جابه‌جایی سؤال‌های جدید و قدیمی سالم می‌ماند
+      const stamp = Date.now()
+      const fresh = list.map((q, i) => ({ ...q, id: `added-${stamp}-${i}` }))
+      const merged = [...questions, ...fresh]
+      setQuestions(merged)
+      setAddModalOpen(false)
+      setNotice(`✓ ${toFarsiNumber(fresh.length)} سؤال جدید با موفقیت به آزمون اضافه شد`)
+      window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' })
+      // همگام‌سازیِ تاریخچه با نسخهٔ ویرایش‌شده (آپدیتِ همان رکوردِ فعال)
+      saveToOfflineHistory(merged)
+    } catch (error) {
+      let message = friendlyError(error)
+      try {
+        if (typeof error?.response?.data?.detail === 'string') message = error.response.data.detail
+      } catch {
+        /* همان پیام عمومی نمایش داده می‌شود */
+      }
+      setNotice(`⚠️ ${message}`)
+    } finally {
+      setAddLoading(false)
+    }
+  }
+
+  // ── مرحلهٔ ۲ → ثبتِ سؤال‌ها در بانک و چاپِ برگه با سازوکارِ استانداردِ مرورگر ──
+  // هیچ موتور PDF سمتِ سرور در کار نیست: سؤال‌ها در بانک ثبت می‌شوند، سپس
+  // PrintExam در portal مانت شده و window.print() دیالوگِ چاپِ مرورگر (با
+  // گزینهٔ «Save as PDF») را باز می‌کند. خروجی‌ها دو مقصدِ جداگانه‌اند:
+  // mode='questions' فقط برگهٔ سؤالات، mode='answers' فقط پاسخ‌نامهٔ تشریحی.
+  const savedSignatureRef = useRef('')
+
+  const confirmAndPrint = async (mode = 'questions') => {
+    if (questions.length === 0) return setNotice('⚠️ حداقل یک سؤال باید باقی بماند.')
+    setNotice('')
+    setPrinting(true)
+    try {
+      // ثبت در بانک فقط وقتی محتوای سؤال‌ها از آخرین ثبت تغییر کرده باشد —
+      // کلیک‌های مکرر روی هر دو دکمهٔ چاپ، رکورد تکراری در بانک نمی‌سازد.
+      const signature = JSON.stringify(
+        questions.map((q) => [q.text, q.options, q.correct_answer, q.explanation]),
+      )
+      let justSaved = false
+      if (savedSignatureRef.current !== signature) {
+        await client.post('/api/teacher/save-exam-questions', {
           grade,
           major: FIELD_PRINT_LABELS[field],
-          subject_label: subjectsLabel,
-          topic: '',
-          duration_minutes: duration,
-          difficulty,
-          questions: questions.map((q, i) => ({
-            id: i + 1,
+          questions: questions.map((q) => ({
             text: q.text,
             options: q.options,
             correct_answer: q.correct_answer,
@@ -636,37 +702,48 @@ export default function ExamBuilder({ embedded = false }) {
             subject: q.subject || '',
             diagram_svg: q.diagram_svg || null,
           })),
+        })
+        savedSignatureRef.current = signature
+        justSaved = true
+      }
+      setPrintDoc({
+        mode,
+        meta: {
+          school_name: schoolName.trim() || 'مدرسهٔ نمونه',
+          title: title.trim(),
+          grade_label: grade === 'comprehensive' ? 'جامع' : `پایهٔ ${GRADE_LABELS[grade]}`,
+          major: FIELD_PRINT_LABELS[field],
+          subject_label: subjectsLabel,
+          duration_minutes: duration,
+          designer: 'دبیر درس',
+          question_count: questions.length,
         },
-        { responseType: 'blob', timeout: 180000 },
+        questions: questions.map((q, i) => ({ ...q, order: i + 1 })),
+      })
+      // نسخهٔ نهاییِ چاپ‌شده هم در تاریخچه به‌روز می‌شود
+      saveToOfflineHistory(questions)
+      setNotice(
+        mode === 'answers'
+          ? '✓ پاسخ‌نامهٔ تشریحی در دیالوگِ چاپِ مرورگر باز شد؛ «Save as PDF» را انتخاب کنید تا فایل جداگانه ذخیره شود.'
+          : justSaved
+            ? '✓ سؤال‌ها در بانک ثبت شد؛ دیالوگِ چاپِ مرورگر باز شد — «Save as PDF» را انتخاب کنید تا فایل PDF برگه ذخیره شود.'
+            : '✓ برگهٔ سؤالات در دیالوگِ چاپِ مرورگر باز شد؛ «Save as PDF» را انتخاب کنید تا فایل PDF ذخیره شود.',
       )
-      if (pdfUrl) URL.revokeObjectURL(pdfUrl)
-      setPdfUrl(URL.createObjectURL(data))
-      setNotice('✓ PDF نهایی ساخته شد؛ تگ منابع در آن چاپ نشده است.')
     } catch (error) {
-      /* درخواست با responseType:'blob' است، پس بدنهٔ خطا هم Blob می‌آید.
-         friendlyError برای Blob چیزی نمی‌فهمد و به پیام عمومی می‌افتد؛ پس
-         ابتدا Blob را باز می‌کنیم. detail می‌تواند رشته باشد (اعتبارسنجی
-         FastAPI) یا شیءی با message و reason (خطای موتور PDF) — هر دو
-         خوانده می‌شوند تا علت واقعی به کاربر برسد، نه «خطایی رخ داد». */
       let message = friendlyError(error)
       try {
-        const blob = error?.response?.data
-        if (blob instanceof Blob) {
-          const parsed = JSON.parse(await blob.text())
-          const detail = parsed?.detail
-          if (typeof detail === 'string') message = detail
-          else if (typeof detail?.message === 'string') message = detail.message
-        }
+        const detail = error?.response?.data?.detail
+        if (typeof detail === 'string') message = detail
+        else if (typeof detail?.message === 'string') message = detail.message
       } catch {
-        /* بدنهٔ خطا JSON نبود؛ همان پیام عمومی می‌ماند */
+        /* پیام عمومی نمایش داده می‌شود */
       }
       setNotice(`⚠️ ${message}`)
     } finally {
-      setDownloading(false)
+      setPrinting(false)
     }
   }
 
-  const difficultyLabel = DIFFICULTY_LABELS[difficulty] ?? 'متوسط'
   const questionTypeLabel = QUESTION_TYPE_LABELS[questionType] ?? 'نامشخص / ترکیبی'
 
   return (
@@ -684,7 +761,7 @@ export default function ExamBuilder({ embedded = false }) {
               <div>
                 <h1 className="text-xl font-black text-white sm:text-2xl">آزمون‌ساز کنکوری</h1>
                 <p className="mt-1 text-[12px] font-medium text-brand-100/85">
-                  سؤال‌های چهارگزینه‌ایِ سطح کنکور بساز، پیش‌نمایش بگیر، ویرایش کن و PDF نهایی را چاپ کن.
+                  سؤال‌های چهارگزینه‌ایِ سطح کنکور بساز، پیش‌نمایش بگیر، ویرایش کن و برگهٔ امتحانی را با چاپِ استانداردِ مرورگر دریافت کن.
                 </p>
               </div>
             </div>
@@ -711,7 +788,7 @@ export default function ExamBuilder({ embedded = false }) {
                   placeholder="مثلاً: آزمون کنکوری مشتق — دوازدهم ریاضی"
                   className="input"
                 />
-                <label htmlFor="school-name" className="label mt-4">نام مدرسه/مؤسسه (روی سربرگ PDF)</label>
+                <label htmlFor="school-name" className="label mt-4">نام مدرسه/مؤسسه (روی سربرگ برگهٔ امتحانی)</label>
                 <input
                   id="school-name"
                   value={schoolName}
@@ -840,42 +917,66 @@ export default function ExamBuilder({ embedded = false }) {
                     const selectedSubs = cfg.subTopics ?? cfg.topics ?? []
                     const chaptersMap = getSubjectChaptersMap(grade, field, id)
                     const chapterEntries = Object.entries(chaptersMap)
+                    const isOpen = expandedSubjects[id] ?? false
                     return (
-                      <fieldset key={id} className="rounded-2xl border border-slate-200/80 bg-slate-50/50 p-4">
-                        <div className="flex flex-wrap items-center justify-between gap-3">
-                          <legend className="sr-only">{label}</legend>
-                          <p className="flex items-center gap-2 text-[14px] font-black text-brand-950">
-                            <Icon className="h-5 w-5 text-brand-700" strokeWidth={1.8} />
-                            {label}
-                          </p>
-                          <div className="flex flex-wrap items-center gap-3">
-                            <div className="flex items-center gap-2">
-                              <label htmlFor={`diff-${id}`} className="text-[11px] font-bold text-slate-600">سطح سوالات</label>
-                              <select
-                                id={`diff-${id}`}
-                                value={cfg.difficulty || 'متوسط'}
-                                onChange={(e) => updateSubjectDifficulty(id, e.target.value)}
-                                className="input w-28 px-2.5 py-1.5 text-[12px] font-black text-brand-950"
-                              >
-                                {SUBJECT_DIFFICULTY_OPTIONS.map((dOpt) => (
-                                  <option key={dOpt} value={dOpt}>{dOpt}</option>
-                                ))}
-                              </select>
+                      <fieldset key={id} className="rounded-2xl border border-slate-200/80 bg-slate-50/50 p-3">
+                        <legend className="sr-only">{label}</legend>
+                        {/* هدر فشردهٔ درس — کلیک روی کارت، آکاردئون درس را باز/بسته می‌کند */}
+                        <button
+                          type="button"
+                          onClick={() => toggleSubjectExpanded(id)}
+                          aria-expanded={isOpen}
+                          aria-controls={`subject-body-${id}`}
+                          className="flex w-full items-center gap-2.5 rounded-xl px-1 py-1 text-right transition hover:bg-slate-100/70"
+                        >
+                          <ChevronDown
+                            className={`h-4 w-4 shrink-0 text-brand-700 transition-transform ${isOpen ? 'rotate-0' : 'rotate-90'}`}
+                          />
+                          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-white ring-1 ring-slate-200">
+                            <Icon className="h-[18px] w-[18px] text-brand-700" strokeWidth={1.8} />
+                          </span>
+                          <span className="min-w-0 flex-1 truncate text-[14px] font-black text-brand-950">{label}</span>
+                          <span className="shrink-0 rounded-full bg-brand-100/70 px-2.5 py-1 text-[10px] font-black tabular-nums text-brand-900">
+                            {toFarsiNumber(cfg.count)} سؤال
+                          </span>
+                          <span className="shrink-0 rounded-full bg-amber-50 px-2.5 py-1 text-[10px] font-black text-amber-800 ring-1 ring-amber-200/70">
+                            {cfg.difficulty || 'متوسط'}
+                          </span>
+                          {selectedSubs.length > 0 && (
+                            <span className="shrink-0 rounded-full bg-emerald-50 px-2.5 py-1 text-[10px] font-black tabular-nums text-emerald-800 ring-1 ring-emerald-200/70">
+                              {toFarsiNumber(selectedSubs.length)} مبحث
+                            </span>
+                          )}
+                        </button>
+
+                        {isOpen && (
+                          <div id={`subject-body-${id}`} className="mt-3 border-t border-slate-200/70 pt-3">
+                            <div className="flex flex-wrap items-center justify-between gap-3">
+                              <div className="flex items-center gap-2">
+                                <label htmlFor={`diff-${id}`} className="text-[11px] font-bold text-slate-600">سطح سوالات</label>
+                                <CustomDropdown
+                                  id={`diff-${id}`}
+                                  value={cfg.difficulty || 'متوسط'}
+                                  onChange={(v) => updateSubjectDifficulty(id, v)}
+                                  options={SUBJECT_DIFFICULTY_OPTIONS.map((dOpt) => ({ value: dOpt, label: dOpt }))}
+                                  className="w-28"
+                                  compact
+                                  ariaLabel="سطح سوالات"
+                                />
+                              </div>
+                              <div className="flex items-center gap-2">
+                                <label htmlFor={`count-${id}`} className="text-[11px] font-bold text-slate-600">تعداد سوال این درس</label>
+                                <input
+                                  id={`count-${id}`}
+                                  type="text"
+                                  inputMode="numeric"
+                                  dir="ltr"
+                                  value={toFarsiNumber(cfg.count)}
+                                  onChange={(e) => updateSubjectCount(id, e.target.value)}
+                                  className="input w-20 px-3 py-1.5 font-vazirmatn text-right text-[13px] font-black tabular-nums"
+                                />
+                              </div>
                             </div>
-                            <div className="flex items-center gap-2">
-                              <label htmlFor={`count-${id}`} className="text-[11px] font-bold text-slate-600">تعداد سوال این درس</label>
-                              <input
-                                id={`count-${id}`}
-                                type="text"
-                                inputMode="numeric"
-                                dir="ltr"
-                                value={toFarsiNumber(cfg.count)}
-                                onChange={(e) => updateSubjectCount(id, e.target.value)}
-                                className="input w-20 px-3 py-1.5 font-vazirmatn text-right text-[13px] font-black tabular-nums"
-                              />
-                            </div>
-                          </div>
-                        </div>
 
                         {chapterEntries.length > 0 && (
                           <div className="mt-3">
@@ -888,7 +989,7 @@ export default function ExamBuilder({ embedded = false }) {
                             <div className="mt-2 space-y-2 rounded-xl border border-slate-200 bg-white p-2.5">
                               {chapterEntries.map(([chapterTitle, subtopics]) => {
                                 const expKey = `${id}::${chapterTitle}`
-                                const isExpanded = expandedChapters[expKey] ?? true
+                                const isExpanded = expandedChapters[expKey] ?? false
                                 const chapterKeys = subtopics.map((st) => `${chapterTitle} — ${st}`)
                                 const selectedInChapter = chapterKeys.filter((k) => selectedSubs.includes(k)).length
                                 const allInChapter = subtopics.length > 0 && selectedInChapter === subtopics.length
@@ -943,7 +1044,9 @@ export default function ExamBuilder({ embedded = false }) {
                                   </div>
                                 )
                               })}
+                              </div>
                             </div>
+                            )}
                           </div>
                         )}
                       </fieldset>
@@ -964,29 +1067,37 @@ export default function ExamBuilder({ embedded = false }) {
               <section className="card p-5 sm:p-6">
                 <h2 className="flex items-center gap-2 text-[15px] font-black text-brand-950">
                   <span className="flex h-7 w-7 items-center justify-center rounded-xl bg-brand-700 text-[12px] font-black text-white">۳</span>
-                  درصد سوالات تولیدی هوش مصنوعی
+                  منبع سؤالات
                 </h2>
                 <p className="mt-1.5 text-[11px] font-medium leading-6 text-slate-500">
-                  نسبت «درصد سوالات تولیدی هوش مصنوعی» به «سوالات بانک آزمون» (کنکور / قلم‌چی / گاج) را مشخص کنید.
+                  نسبت سؤال‌های تألیفیِ هوش مصنوعی به سؤال‌های بانک آزمون (کنکور / قلم‌چی / گاج) را مشخص کنید. گامِ اسلایدر دقیقاً تابعِ تعداد کل سؤال‌هاست؛ هیچ درصدِ اعشاریِ ناممکنی تولید نمی‌شود.
                 </p>
                 <div className="mt-4 flex items-center gap-3 text-[10px] font-black text-slate-400">
-                  <span className="shrink-0">۰٪</span>
+                  <span className="shrink-0 tabular-nums text-emerald-700" aria-live="polite">
+                    {toFarsiNumber(safeAiCount)} سؤال هوش مصنوعی
+                  </span>
                   <input
                     id="ai-percentage"
                     type="range"
                     min={0}
-                    max={100}
-                    step={5}
-                    value={aiPercentage}
-                    onChange={(e) => setAiPercentage(Number(e.target.value))}
+                    max={totalCount}
+                    step={1}
+                    value={safeAiCount}
+                    onChange={(e) => setAiCount(Number(e.target.value))}
                     className="w-full accent-emerald-600"
-                    aria-label="درصد سوالات تولیدی هوش مصنوعی"
+                    aria-label="تعداد سؤال تألیفی هوش مصنوعی"
                   />
-                  <span className="shrink-0">۱۰۰٪</span>
+                  <span className="shrink-0 tabular-nums text-slate-500" aria-live="polite">
+                    {toFarsiNumber(totalCount - safeAiCount)} سؤال بانک آزمون
+                  </span>
                 </div>
-                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-slate-50 px-4 py-2.5 text-[12px] font-black">
-                  <span className="text-emerald-700">درصد سوالات تولیدی هوش مصنوعی: {toFarsiNumber(aiPercentage)}٪</span>
-                  <span className="text-slate-600">سوالات بانک آزمون: {toFarsiNumber(100 - aiPercentage)}٪</span>
+                <div className="mt-3 rounded-2xl bg-slate-50 px-4 py-3 text-center">
+                  <p className="text-[13px] font-black leading-6 text-brand-950" aria-live="polite">
+                    {toFarsiNumber(safeAiCount)} سؤال تألیفی هوش مصنوعی + {toFarsiNumber(totalCount - safeAiCount)} سؤال بانک مؤسسات معتبر
+                  </p>
+                  <p className="mt-1 text-[10px] font-bold tabular-nums text-slate-500">
+                    ({toFarsiNumber(aiPercentage)}٪ هوش مصنوعی · {toFarsiNumber(100 - aiPercentage)}٪ بانک آزمون)
+                  </p>
                 </div>
               </section>
 
@@ -999,16 +1110,14 @@ export default function ExamBuilder({ embedded = false }) {
 
                 <div className="mt-4">
                   <label htmlFor="question-type" className="label">نوع سؤالات</label>
-                  <select
+                  <CustomDropdown
                     id="question-type"
                     value={questionType}
-                    onChange={(e) => setQuestionType(e.target.value)}
-                    className="input mt-1.5"
-                  >
-                    {QUESTION_TYPES.map((t) => (
-                      <option key={t.id} value={t.id}>{t.label}</option>
-                    ))}
-                  </select>
+                    onChange={(v) => setQuestionType(v)}
+                    options={QUESTION_TYPES.map((t) => ({ value: t.id, label: t.label }))}
+                    className="mt-1.5"
+                    ariaLabel="نوع سؤالات"
+                  />
                 </div>
 
                 <label htmlFor="custom-prompt" className="label mt-4">دستورالعمل سفارشی (اختیاری)</label>
@@ -1024,36 +1133,6 @@ export default function ExamBuilder({ embedded = false }) {
                 <p className="mt-1 text-left text-[10px] font-bold tabular-nums text-slate-400">{fmtFa(customPrompt.length)} / ۶۰۰</p>
               </section>
 
-              {/* ── سطح سختی ── */}
-              <section className="card p-5 sm:p-6">
-                <h2 className="flex items-center gap-2 text-[15px] font-black text-brand-950">
-                  <Flame className="h-5 w-5 text-brand-700" /> سطح سختی
-                </h2>
-                <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4" role="radiogroup" aria-label="سطح سختی آزمون">
-                  {DIFFICULTY_OPTIONS.map(({ id, label, desc, Icon }) => {
-                    const on = difficulty === id
-                    return (
-                      <button
-                        key={id}
-                        type="button"
-                        role="radio"
-                        aria-checked={on}
-                        onClick={() => setDifficulty(id)}
-                        className={`rounded-2xl border p-4 text-center transition-all duration-200 ${
-                          on
-                            ? 'border-brand-500 bg-brand-50 shadow-lift ring-2 ring-brand-200'
-                            : 'border-slate-200/80 bg-white hover:-translate-y-0.5 hover:border-brand-200'
-                        }`}
-                      >
-                        <Icon className={`mx-auto h-6 w-6 ${on ? 'text-brand-700' : 'text-slate-400'}`} strokeWidth={1.8} />
-                        <span className="mt-2 block text-[13px] font-black text-brand-950">{label}</span>
-                        <span className="mt-1 block text-[9px] font-medium leading-4 text-slate-400">{desc}</span>
-                      </button>
-                    )
-                  })}
-                </div>
-              </section>
-
               {/* ── زمان آزمون ── */}
               <section className="card p-5 sm:p-6">
                 <h2 className="flex items-center gap-2 text-[15px] font-black text-brand-950">
@@ -1066,7 +1145,10 @@ export default function ExamBuilder({ embedded = false }) {
                       <button
                         key={t}
                         type="button"
-                        onClick={() => setDuration(t)}
+                        onClick={() => {
+                          setDuration(t)
+                          setCustomDuration('')
+                        }}
                         aria-pressed={on}
                         className={`rounded-2xl border px-4 py-2.5 text-[13px] font-black tabular-nums transition-all ${
                           on
@@ -1079,15 +1161,59 @@ export default function ExamBuilder({ embedded = false }) {
                     )
                   })}
                 </div>
+                <div className="mt-3 flex flex-wrap items-center gap-3 rounded-2xl border border-brand-100 bg-brand-50/50 px-4 py-3">
+                  <label htmlFor="custom-duration" className="text-[12px] font-black text-brand-950">زمان دلخواه (دقیقه)</label>
+                  <input
+                    id="custom-duration"
+                    type="text"
+                    inputMode="numeric"
+                    value={customDuration}
+                    onChange={(e) => {
+                      const raw = e.target.value
+                      setCustomDuration(raw)
+                      const minutes = parseNumericInput(raw, 0, 1, 600)
+                      if (minutes > 0) setDuration(minutes)
+                    }}
+                    placeholder="مثلاً ۸۰"
+                    className="input w-28 text-center tabular-nums"
+                  />
+                  <span className="text-[11px] font-medium leading-5 text-slate-500">همین عدد به‌عنوان مدت پاسخ‌گویی روی سربرگ برگهٔ A4 درج می‌شود.</span>
+                </div>
               </section>
             </div>
 
-            {/* ── ستون کنار: خلاصه + دکمهٔ تولید پیش‌نمایش ── */}
-            <div className="space-y-6 lg:col-span-4">
+            {/* ── ستون کنار: کادر واحد چسبان با تب‌های «مشخصات و تولید» و «تاریخچه آزمون‌ها» ── */}
+            <div className="sticky top-20 self-start space-y-6 lg:col-span-4">
               <section className="card overflow-hidden p-0">
-                <div className="border-b border-slate-100 bg-slate-50/70 px-5 py-3.5">
-                  <h2 className="flex items-center gap-2 text-[14px] font-black text-brand-950"><FileText className="h-4 w-4 text-brand-700" /> پیش‌نمایش تنظیمات</h2>
+                <div className="border-b border-slate-100 bg-slate-50/70 px-4 py-3">
+                  <div className="flex items-center gap-1.5 rounded-2xl bg-slate-200/70 p-1">
+                    <button
+                      onClick={() => setSidebarTab('build')}
+                      aria-pressed={sidebarTab === 'build'}
+                      className={`flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-[12px] font-black transition ${
+                        sidebarTab === 'build' ? 'bg-white text-brand-950 shadow-sm ring-1 ring-slate-200' : 'text-slate-500 hover:text-brand-800'
+                      }`}
+                    >
+                      ⚙️ مشخصات و تولید
+                    </button>
+                    <button
+                      onClick={() => setSidebarTab('history')}
+                      aria-pressed={sidebarTab === 'history'}
+                      className={`flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-[12px] font-black transition ${
+                        sidebarTab === 'history' ? 'bg-white text-brand-950 shadow-sm ring-1 ring-slate-200' : 'text-slate-500 hover:text-brand-800'
+                      }`}
+                    >
+                      🗂️ تاریخچه آزمون‌ها
+                      {archive.length > 0 && (
+                        <span className="rounded-full bg-brand-700 px-1.5 py-0.5 text-[10px] font-black tabular-nums text-white">
+                          {fmtFa(archive.length)}
+                        </span>
+                      )}
+                    </button>
+                  </div>
                 </div>
+                {sidebarTab === 'build' && (
+                  <>
                 <dl className="space-y-2.5 px-5 py-4 text-[12px] leading-7">
                   <div className="flex items-center justify-between gap-3 border-b border-dashed border-slate-100 pb-2">
                     <dt className="text-slate-500">رشته</dt>
@@ -1107,15 +1233,11 @@ export default function ExamBuilder({ embedded = false }) {
                   </div>
                   <div className="flex items-center justify-between gap-3 border-b border-dashed border-slate-100 pb-2">
                     <dt className="text-slate-500">منبع سؤالات</dt>
-                    <dd className="font-bold text-brand-950">{toFarsiNumber(aiPercentage)}٪ هوش مصنوعی · {toFarsiNumber(100 - aiPercentage)}٪ بانک آزمون</dd>
+                    <dd className="font-bold text-brand-950">{toFarsiNumber(safeAiCount)} سؤال هوش مصنوعی · {toFarsiNumber(totalCount - safeAiCount)} سؤال بانک آزمون</dd>
                   </div>
                   <div className="flex items-center justify-between gap-3 border-b border-dashed border-slate-100 pb-2">
                     <dt className="text-slate-500">نوع سؤالات</dt>
                     <dd className="font-bold text-brand-950">{questionTypeLabel}</dd>
-                  </div>
-                  <div className="flex items-center justify-between gap-3 border-b border-dashed border-slate-100 pb-2">
-                    <dt className="text-slate-500">سطح سختی</dt>
-                    <dd className="font-bold text-brand-950">{difficultyLabel}</dd>
                   </div>
                   <div className="flex items-center justify-between gap-3">
                     <dt className="text-slate-500">زمان</dt>
@@ -1129,7 +1251,7 @@ export default function ExamBuilder({ embedded = false }) {
                     className="flex w-full items-center justify-center gap-2 rounded-2xl bg-emerald-600 py-3.5 text-[14px] font-black text-white shadow-lift transition hover:bg-emerald-700 disabled:cursor-wait disabled:opacity-80"
                   >
                     {generating ? <Loader2 className="h-5 w-5 animate-spin" /> : <Wand2 className="h-5 w-5" />}
-                    {generating ? 'در حال تولید پیش‌نمایش…' : 'تولید پیش‌نمایش آزمون'}
+                    {generating ? 'در حال پردازش...' : 'تولید پیش‌نمایش آزمون'}
                   </button>
                   {notice && (
                     <p className="mt-3 rounded-2xl bg-amber-50 px-4 py-2.5 text-[11px] font-bold leading-6 text-amber-900" role="status">
@@ -1137,6 +1259,60 @@ export default function ExamBuilder({ embedded = false }) {
                     </p>
                   )}
                 </div>
+                  </>
+                )}
+                {sidebarTab === 'history' && (
+                <div className="px-5 py-4">
+
+                  {savingArchive && (
+                    <p className="mb-2 flex items-center gap-1.5 text-[10px] font-bold text-brand-700">
+                      <Loader2 className="h-3 w-3 animate-spin" /> در حال ذخیرهٔ نسخهٔ فعلی آزمون...
+                    </p>
+                  )}
+                  {archiveLoading ? (
+                  <p className="mt-3 flex items-center gap-2 text-[11px] font-bold text-slate-500">
+                    <Loader2 className="h-4 w-4 animate-spin" /> در حال بارگذاری تاریخچه...
+                  </p>
+                ) : archive.length === 0 ? (
+                  <p className="mt-3 rounded-2xl bg-slate-50 px-4 py-3 text-[11px] font-bold leading-5 text-slate-500">
+                    هنوز آزمونی ثبت نشده است
+                  </p>
+                ) : (
+                  <ul className="max-h-[500px] space-y-2 overflow-y-auto pr-1">
+                    {archive.map((a) => (
+                      <li key={a.id} className="rounded-2xl border border-slate-100 bg-slate-50/60 p-3">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className="truncate text-[12px] font-black text-brand-950" title={a.title}>{a.title}</p>
+                            <p className="mt-0.5 truncate text-[10px] leading-5 text-slate-500">
+                              {a.subject || '—'} · {a.grade === 'comprehensive' ? 'جامع' : GRADE_LABELS[a.grade] || a.grade || '—'} · {a.created_at ? new Date(a.created_at).toLocaleDateString('fa-IR', { dateStyle: 'long' }) : ''}
+                            </p>
+                          </div>
+                          <span className="shrink-0 rounded-full bg-brand-50 px-2 py-0.5 text-[10px] font-black text-brand-800 ring-1 ring-brand-200">
+                            {fmtFa(a.total_questions ?? 0)} سؤال
+                          </span>
+                        </div>
+                        <div className="mt-2 flex items-center justify-between gap-2">
+                          <button
+                            onClick={() => loadArchiveExam(a.id)}
+                            className="inline-flex items-center gap-1.5 rounded-xl bg-brand-700 px-3 py-1.5 text-[11px] font-black text-white transition hover:bg-brand-800"
+                          >
+                            <RotateCcw className="h-3.5 w-3.5" /> بارگذاری و ویرایش
+                          </button>
+                          <button
+                            onClick={() => removeArchiveExam(a.id)}
+                            aria-label="حذف از تاریخچه"
+                            className="shrink-0 rounded-xl p-1.5 text-slate-400 transition hover:bg-red-50 hover:text-red-600"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                </div>
+                )}
               </section>
 
               {/* ── پیش‌نویس‌های قدیمی (فقط مشاهده و حذف) ── */}
@@ -1199,22 +1375,24 @@ export default function ExamBuilder({ embedded = false }) {
                           {q.subject && (
                             <span className="chip bg-sky-50 text-sky-800 ring-1 ring-sky-200">{subjectFa(q.subject)}</span>
                           )}
-                          <label className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-black text-emerald-800 ring-1 ring-emerald-200 transition hover:bg-emerald-100">
+                          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-black text-emerald-800 ring-1 ring-emerald-200 transition hover:bg-emerald-100">
                             <span>سطح:</span>
-                            <select
-                              aria-label={`تغییر سطح سختی سؤال ${fmtFa(idx + 1)}`}
+                            <CustomDropdown
+                              ariaLabel={`تغییر سطح سختی سؤال ${fmtFa(idx + 1)}`}
                               value={['آسان', 'متوسط', 'سخت', 'کنکوری'].includes(q.difficulty) ? q.difficulty : 'متوسط'}
-                              onChange={(e) => updateQuestionDifficulty(idx, e.target.value)}
-                              className="cursor-pointer bg-transparent font-black text-emerald-900 focus:outline-none"
-                            >
-                              <option value="آسان">آسان</option>
-                              <option value="متوسط">متوسط</option>
-                              <option value="سخت">سخت</option>
-                              {q.difficulty === 'کنکوری' && <option value="کنکوری">کنکوری</option>}
-                            </select>
-                          </label>
+                              onChange={(v) => updateQuestionDifficulty(idx, v)}
+                              options={
+                                q.difficulty === 'کنکوری'
+                                  ? [{ value: 'آسان', label: 'آسان' }, { value: 'متوسط', label: 'متوسط' }, { value: 'سخت', label: 'سخت' }, { value: 'کنکوری', label: 'کنکوری' }]
+                                  : [{ value: 'آسان', label: 'آسان' }, { value: 'متوسط', label: 'متوسط' }, { value: 'سخت', label: 'سخت' }]
+                              }
+                              className="w-20"
+                              menuClassName="w-28"
+                              bare
+                            />
+                          </span>
                           {q.source_tag && (
-                            <span className="chip bg-amber-50 text-amber-800 ring-1 ring-amber-200" title="این تگ فقط در پیش‌نمایش دیده می‌شود و در PDF چاپ نمی‌شود">
+                            <span className="chip bg-amber-50 text-amber-800 ring-1 ring-amber-200" title="این تگ فقط در پیش‌نمایش دیده می‌شود و در برگهٔ چاپی نمی‌آید">
                               {q.source_tag}
                             </span>
                           )}
@@ -1254,11 +1432,13 @@ export default function ExamBuilder({ embedded = false }) {
                       <div className="math-content mt-3 text-[13px] font-bold leading-7 text-brand-950">
                         <MathText content={q.text || q.question_text || q.title || ''} className="text-slate-800 text-base" />
                       </div>
-                      {q.diagram_svg && (
-                        <figure className="mt-3 overflow-hidden rounded-2xl border border-teal-200/70 bg-white p-3 shadow-inner">
+                      {(q.figure_svg || q.diagram_svg) && (
+                        <figure className="figure-svg-box mt-3 overflow-hidden rounded-2xl border border-teal-200/70 bg-white p-3 shadow-inner">
                           <div
-                            className="mx-auto max-w-sm"
-                            dangerouslySetInnerHTML={{ __html: String(q.diagram_svg) }}
+                            className="mx-auto max-w-sm [&>svg]:max-h-56 [&>svg]:w-full"
+                            dangerouslySetInnerHTML={{
+                              __html: sanitizeSvg(q.figure_svg || q.diagram_svg),
+                            }}
                           />
                         </figure>
                       )}
@@ -1285,21 +1465,40 @@ export default function ExamBuilder({ embedded = false }) {
                           )
                         })}
                       </ol>
+                      {(q.explanation || '').trim() && (
+                        <div className="math-content mt-3 rounded-2xl border border-violet-100 bg-violet-50/60 px-3 py-2.5">
+                          <p className="text-[10px] font-black text-violet-800">🔑 پاسخ تشریحی کلید (فقط در پاسخ‌نامهٔ چاپی می‌آید)</p>
+                          <MathText content={q.explanation} className="mt-1 text-[11.5px] leading-6 text-slate-700" />
+                        </div>
+                      )}
                     </li>
                   ))}
                 </ol>
               )}
 
+              {/* ── افزودن سؤال جدید بدون تولید مجدد کل آزمون ── */}
+              <button
+                type="button"
+                onClick={openAddQuestionModal}
+                disabled={addLoading}
+                className="group mt-4 flex w-full items-center justify-center gap-3 rounded-2xl border-2 border-dashed border-brand-300 bg-brand-50/40 px-6 py-5 text-[13px] font-black text-brand-700 transition hover:border-brand-500 hover:bg-brand-50 hover:text-brand-900 hover:shadow-md disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-brand-700 text-white shadow-sm transition group-hover:scale-110 group-hover:bg-brand-800">
+                  <Plus className="h-5 w-5" />
+                </span>
+                افزودن سؤال جدید به این آزمون
+              </button>
+
               <p className="rounded-2xl border border-amber-100 bg-amber-50/70 px-4 py-2.5 text-[10px] font-bold leading-6 text-amber-800">
-                «تگ منبع» (مثلاً کنکور ۱۴۰۱، قلم‌چی یا تألیفی AI) فقط در این پیش‌نمایش نمایش داده می‌شود و در PDF نهایی هرگز چاپ نمی‌شود.
+                «تگ منبع» (مثلاً کنکور ۱۴۰۱، قلم‌چی یا تألیفی AI) فقط در این پیش‌نمایش نمایش داده می‌شود و در برگهٔ چاپی نهایی هرگز نمی‌آید.
               </p>
             </div>
 
-            {/* ── ستون کنار: خلاصهٔ نهایی + تأیید و دانلود ── */}
+            {/* ── ستون کنار: خلاصهٔ نهایی + چاپ برگه ── */}
             <div className="space-y-6 lg:col-span-4">
-              <section className="card overflow-hidden p-0 lg:sticky lg:top-6">
+              <section className="card overflow-hidden p-0 lg:sticky lg:top-20">
                 <div className="border-b border-slate-100 bg-slate-50/70 px-5 py-3.5">
-                  <h2 className="flex items-center gap-2 text-[14px] font-black text-brand-950"><FileText className="h-4 w-4 text-brand-700" /> خلاصهٔ PDF نهایی</h2>
+                  <h2 className="flex items-center gap-2 text-[14px] font-black text-brand-950"><FileText className="h-4 w-4 text-brand-700" /> خلاصهٔ برگهٔ امتحانی</h2>
                 </div>
                 <dl className="space-y-2.5 px-5 py-4 text-[12px] leading-7">
                   <div className="flex items-center justify-between gap-3 border-b border-dashed border-slate-100 pb-2">
@@ -1323,18 +1522,35 @@ export default function ExamBuilder({ embedded = false }) {
                     <dd className="font-black tabular-nums text-brand-950">{fmtFa(questions.length)} سؤال</dd>
                   </div>
                   <div className="flex items-center justify-between gap-3">
-                    <dt className="text-slate-500">زمان / سختی</dt>
-                    <dd className="font-bold text-brand-950">{fmtFa(duration)} دقیقه · {difficultyLabel}</dd>
+                    <dt className="text-slate-500">زمان آزمون</dt>
+                    <dd className="font-black tabular-nums text-brand-950">{fmtFa(duration)} دقیقه</dd>
                   </div>
                 </dl>
                 <div className="border-t border-slate-100 bg-white px-5 py-4">
                   <button
-                    onClick={confirmAndDownload}
-                    disabled={downloading || questions.length === 0}
-                    className="flex w-full items-center justify-center gap-2 rounded-2xl bg-emerald-600 py-4 text-[14px] font-black text-white shadow-lift transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-70"
+                    onClick={() => confirmAndPrint('questions')}
+                    disabled={printing || questions.length === 0}
+                    className="flex w-full items-center justify-center gap-2 rounded-2xl bg-emerald-500/15 py-4 text-[14px] font-black text-emerald-800 ring-1 ring-emerald-400/70 shadow-[0_0_26px_rgba(16,185,129,0.45)] backdrop-blur transition hover:bg-emerald-500/25 hover:text-emerald-900 hover:shadow-[0_0_38px_rgba(16,185,129,0.65)] active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-60"
                   >
-                    {downloading ? <Loader2 className="h-5 w-5 animate-spin" /> : <CheckCircle2 className="h-5 w-5" />}
-                    {downloading ? 'در حال ساخت PDF…' : 'تأیید و دانلود PDF نهایی'}
+                    {printing ? <Loader2 className="h-5 w-5 animate-spin" /> : <Printer className="h-5 w-5" />}
+                    {printing ? 'در حال آماده‌سازی برگه…' : '🖨️ چاپ برگه امتحانی و دریافت فایل PDF'}
+                  </button>
+                  <button
+                    onClick={() => confirmAndPrint('answers')}
+                    disabled={printing || questions.length === 0}
+                    className="mt-2 flex w-full items-center justify-center gap-2 rounded-2xl bg-violet-500/10 py-3.5 text-[13px] font-black text-violet-800 ring-1 ring-violet-400/60 backdrop-blur transition hover:bg-violet-500/20 hover:text-violet-900 hover:shadow-[0_0_26px_rgba(139,92,246,0.35)] active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    {printing ? <Loader2 className="h-4.5 w-4.5 animate-spin" /> : <FileText className="h-4.5 w-4.5" />}
+                    🔑 چاپ پاسخ‌نامهٔ تشریحی (فایل PDF جداگانه)
+                  </button>
+                  {/* ذخیرهٔ دستی: هر وقت دبیر سؤال‌ها را کم‌وزیاد کرد، نسخهٔ ویرایش‌شده در تاریخچه ثبت می‌شود */}
+                  <button
+                    onClick={() => saveToOfflineHistory(questions, { showSuccess: true })}
+                    disabled={savingArchive || questions.length === 0}
+                    className="mt-2 flex w-full items-center justify-center gap-2 rounded-2xl border border-emerald-300/70 bg-transparent py-3 text-[12px] font-black text-emerald-800 transition hover:bg-emerald-500/10 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    {savingArchive ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+                    {savingArchive ? 'در حال ذخیره در تاریخچه…' : 'ذخیره در تاریخچه آزمون‌ها'}
                   </button>
                   <button
                     onClick={() => setStep('form')}
@@ -1342,16 +1558,6 @@ export default function ExamBuilder({ embedded = false }) {
                   >
                     <RotateCcw className="h-4 w-4" /> بازگشت و تغییر تنظیمات
                   </button>
-                  {pdfUrl && (
-                    <a
-                      href={pdfUrl}
-                      download="fahmyar-konkur-exam.pdf"
-                      className="mt-3 flex w-full items-center justify-center gap-2 rounded-2xl bg-emerald-700 py-3 text-[13px] font-black text-white shadow-lift transition hover:bg-emerald-800"
-                    >
-                      <FileDown className="h-5 w-5" />
-                      دانلود PDF آزمون و پاسخنامه
-                    </a>
-                  )}
                   {notice && (
                     <p className={`mt-3 rounded-2xl px-4 py-2.5 text-[11px] font-bold leading-6 ${notice.startsWith('⚠️') ? 'bg-amber-50 text-amber-900' : 'bg-emerald-50 text-emerald-900'}`} role="status">
                       {notice}
@@ -1364,9 +1570,13 @@ export default function ExamBuilder({ embedded = false }) {
         )}
       </div>
 
-      {/* ── پوشش تمام‌صفحهٔ «در حال تولید» ── */}
-      {generating && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4 backdrop-blur-sm" role="alertdialog" aria-modal="true" aria-label="در حال تولید پیش‌نمایش">
+      {/* ── برگهٔ چاپی: در portal به body مانت می‌شود؛ window.print() آن را چاپ می‌کند ── */}
+      {printDoc && createPortal(<PrintExam doc={printDoc} mode={printDoc.mode} />, document.body)}
+
+      {/* ── پوشش تمام‌صفحهٔ «در حال تولید»: با پرتال مستقیماً روی body مانت می‌شود تا کل صفحه (هدر/فوتر) یکدست و کامل تار شود ── */}
+      {generating &&
+        createPortal(
+        <div className="fixed inset-0 z-[99999] flex items-center justify-center bg-slate-900/60 backdrop-blur-md w-screen h-screen" role="alertdialog" aria-modal="true" aria-label="در حال تولید پیش‌نمایش">
           <div className="w-full max-w-md rounded-3xl border border-emerald-100 bg-white p-8 text-center shadow-lift">
             <span className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-emerald-50 ring-1 ring-emerald-100">
               <Loader2 className="h-8 w-8 animate-spin text-emerald-600" />
@@ -1393,10 +1603,137 @@ export default function ExamBuilder({ embedded = false }) {
                 style={{ width: `${Math.round(progressPercent)}%` }}
               />
             </div>
-            <p className="mt-3 text-[11px] font-medium text-slate-500">لطفاً صفحه را نبندید؛ سامانه در حال طراحی دقیق سؤالات و اشکال است.</p>
+            {/* پیام پویای مرحلهٔ جاری تولید — مستقیماً داخل پنجرهٔ لودینگ */}
+            <p className="mt-3 text-[12px] font-bold text-slate-600" aria-live="polite">
+              {generatingMessage || 'در حال اتصال به موتور هوش مصنوعی...'}
+            </p>
+            <p className="mt-1.5 text-[11px] font-medium text-slate-500">لطفاً صفحه را نبندید؛ سامانه در حال طراحی دقیق سؤالات و اشکال است.</p>
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
+
+      {/* ── مودال «افزودن سؤال جدید»: با پرتال روی body تا بالای همهٔ لایه‌ها باز شود ── */}
+      {addModalOpen &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[99999] flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-md w-screen h-screen"
+            role="dialog"
+            aria-modal="true"
+            aria-label="افزودن سؤال جدید به آزمون"
+          >
+            <div className="w-full max-w-md rounded-3xl border border-brand-100 bg-white p-6 shadow-lift">
+              <div className="flex items-center justify-between">
+                <h3 className="flex items-center gap-2 text-[15px] font-black text-brand-950">
+                  <Plus className="h-5 w-5 text-brand-700" /> افزودن سؤال جدید
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setAddModalOpen(false)}
+                  disabled={addLoading}
+                  aria-label="بستن مودال"
+                  className="rounded-xl border border-slate-200 bg-white p-2 text-slate-500 transition hover:bg-slate-50 hover:text-slate-700 disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="mt-5 space-y-4">
+                <div>
+                  <label htmlFor="addq-subject" className="text-[11px] font-bold text-slate-600">درس</label>
+                  <CustomDropdown
+                    id="addq-subject"
+                    value={addForm.subject}
+                    onChange={(v) => setAddForm((prev) => ({ ...prev, subject: v, topic: '' }))}
+                    options={availableSubjects.map((s) => ({ value: s.id, label: s.label }))}
+                    className="mt-1.5 w-full"
+                    ariaLabel="انتخاب درس سؤال جدید"
+                  />
+                </div>
+
+                {addTopicOptions.length > 0 && (
+                  <div>
+                    <label htmlFor="addq-topic" className="text-[11px] font-bold text-slate-600">مبحث (اختیاری — خالی یعنی از کل درس)</label>
+                    <CustomDropdown
+                      id="addq-topic"
+                      value={addForm.topic}
+                      onChange={(v) => setAddForm((prev) => ({ ...prev, topic: v }))}
+                      options={[{ value: '', label: 'همهٔ مباحث این درس' }, ...addTopicOptions.map((t) => ({ value: t, label: t }))]}
+                      className="mt-1.5 w-full"
+                      ariaLabel="انتخاب مبحث سؤال جدید"
+                    />
+                  </div>
+                )}
+
+                <div className="flex items-end justify-between gap-3">
+                  <div className="min-w-0 flex-1">
+                    <label htmlFor="addq-diff" className="text-[11px] font-bold text-slate-600">سطح دشواری</label>
+                    <CustomDropdown
+                      id="addq-diff"
+                      value={addForm.difficulty}
+                      onChange={(v) => setAddForm((prev) => ({ ...prev, difficulty: v }))}
+                      options={SUBJECT_DIFFICULTY_OPTIONS.map((dOpt) => ({ value: dOpt, label: dOpt }))}
+                      className="mt-1.5 w-full"
+                      ariaLabel="سطح دشواری سؤال جدید"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="addq-count" className="text-[11px] font-bold text-slate-600">تعداد سؤال</label>
+                    <input
+                      id="addq-count"
+                      type="text"
+                      inputMode="numeric"
+                      dir="ltr"
+                      value={toFarsiNumber(addForm.count)}
+                      onChange={(e) => setAddForm((prev) => {
+                        const c = parseNumericInput(e.target.value, 1, 1, 20)
+                        // تعداد سؤال AI هرگز از تعداد کل بیشتر نمی‌شود (اسلایدر گسسته)
+                        return { ...prev, count: c, aiCount: Math.min(prev.aiCount, c) }
+                      })}
+                      className="input mt-1.5 w-20 px-3 py-2 font-vazirmatn text-right text-[13px] font-black tabular-nums"
+                    />
+                  </div>
+                </div>
+
+                {/* اسلایدر گسستهٔ منبع سؤال — گام ۱ از ۰ تا تعداد انتخابی؛
+                    با ۱ سؤال فقط ۰ یا ۱۰۰٪ ممکن است (هیچ درصد اعشاریِ ناممکنی) */}
+                <div>
+                  <span className="text-[11px] font-bold text-slate-600">منبع سؤال</span>
+                  <div className="mt-1.5 flex items-center gap-3 text-[10px] font-black text-slate-400">
+                    <span className="shrink-0">بانک مؤسسات</span>
+                    <input
+                      id="addq-source"
+                      type="range"
+                      min={0}
+                      max={addForm.count}
+                      step={1}
+                      value={Math.min(addForm.aiCount, addForm.count)}
+                      onChange={(e) => setAddForm((prev) => ({ ...prev, aiCount: Number(e.target.value) }))}
+                      className="w-full accent-emerald-600"
+                      aria-label="تعداد سؤال تألیفی هوش مصنوعی"
+                    />
+                    <span className="shrink-0">هوش مصنوعی</span>
+                  </div>
+                  <p className="mt-1.5 rounded-xl bg-slate-50 px-3 py-2 text-center text-[11px] font-black leading-5 text-brand-950" aria-live="polite">
+                    {toFarsiNumber(Math.min(addForm.aiCount, addForm.count))} سؤال تألیفی هوش مصنوعی + {toFarsiNumber(addForm.count - Math.min(addForm.aiCount, addForm.count))} سؤال بانک مؤسسات معتبر
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={addQuestionsToExam}
+                disabled={addLoading}
+                className="mt-6 flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-l from-brand-600 to-emerald-700 px-6 py-3.5 text-[13px] font-black text-white shadow-md transition hover:shadow-lg disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {addLoading ? <Loader2 className="h-5 w-5 animate-spin" /> : <Wand2 className="h-5 w-5" />}
+                {addLoading ? 'در حال تولید سؤال جدید...' : 'تولید و افزودن به آزمون'}
+              </button>
+              <p className="mt-2.5 text-center text-[10px] font-medium text-slate-500">سؤال‌های تازه بدون تغییر بقیهٔ آزمون به انتهای لیست اضافه می‌شوند.</p>
+            </div>
+          </div>,
+          document.body,
+        )}
     </div>
   )
 }

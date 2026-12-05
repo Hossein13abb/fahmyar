@@ -11,14 +11,12 @@ import {
   RefreshCw,
   FileText,
 } from 'lucide-react'
-import ReactMarkdown from 'react-markdown'
-import remarkMath from 'remark-math'
-import rehypeKatex from 'rehype-katex'
 import 'katex/dist/katex.min.css'
 import client, { friendlyError } from '../api/client'
 import LoadingSpinner from '../components/LoadingSpinner'
 import MathText from '../components/MathText'
 import { toFarsiNumber } from '../utils/faNumbers'
+import { sanitizeSvg } from '../utils/svgSanitize'
 
 const answersKey = (id) => `fahmyar_exam_${id}`
 
@@ -37,34 +35,6 @@ const usedForbidden = (answer, word) => {
   if (!w) return false
   const escaped = w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   return new RegExp(`(^|[^\\p{L}\\p{N}])${escaped}([^\\p{L}\\p{N}]|$)`, 'u').test(_normalizeFa(answer))
-}
-
-// فقط تگ‌های پایه مجازند: svg/rect/circle/line/polyline/text — ساختار کانونیکال اجباری است
-const _ALLOWED_SVG_TAGS = new Set(['svg', 'rect', 'circle', 'line', 'polyline', 'text'])
-const _CANONICAL_SVG_OPEN = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300" width="100%" height="100%">'
-const sanitizeSvg = (raw) => {
-  let s = String(raw || '').trim()
-  if (!s) return ''
-  // فنس‌های مارک‌داون را از دور SVG بردار
-  s = s.replace(/^```(?:[a-zA-Z]*)\s*/g, '').replace(/\s*```\s*$/gm, '')
-  const start = s.indexOf('<svg')
-  const end = s.lastIndexOf('</svg>')
-  if (start === -1 || end === -1 || end < start) return '' // SVG ناتمام/خراب — رندر نمی‌شود
-  s = s.slice(start, end + '</svg>'.length)
-  // حذف اسکریپت/آبجکت خارجی/هندلرهای رویداد
-  s = s.replace(/<script[\s\S]*?<\/script>/gi, '')
-  s = s.replace(/<foreignObject[\s\S]*?<\/foreignObject>/gi, '')
-  if (/\son[a-zA-Z]+\s*=/.test(s)) return ''
-  if (/javascript:/i.test(s)) return ''
-  // فقط تگ‌های مجاز — هر تگ دیگر (path, g, ellipse, image, ...) کل SVG را نامعتبر می‌کند
-  const tagRe = /<\/?([A-Za-z][A-Za-z0-9-]*)/g
-  let m
-  while ((m = tagRe.exec(s))) {
-    if (!_ALLOWED_SVG_TAGS.has(m[1].toLowerCase())) return ''
-  }
-  // تگ بازشونده را با ساختار کانونیکال جایگزین کن
-  s = s.replace(/<svg[^>]*>/i, _CANONICAL_SVG_OPEN)
-  return s
 }
 
 // ── رندر مارک‌داونِ حداقلی: جدول‌های استاندارد (با خط جداکنندهٔ ≥۳ خط تیره) + متن ساده ──

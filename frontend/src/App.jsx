@@ -17,13 +17,20 @@ import ExamRoom from './pages/ExamRoom'
 import ReportView from './pages/ReportView'
 import ExamPlayer from './pages/ExamPlayer'
 import SchoolStaffDashboard from './pages/SchoolStaffDashboard'
+import SchoolAdminDashboard from './pages/SchoolAdminDashboard'
+import SuperAdminDashboard from './pages/SuperAdminDashboard'
+import ContactUsView from './pages/ContactUsView'
 import LoadingSpinner from './components/LoadingSpinner'
 
 // نقش‌های کادر مدرسه — هرکدام مستقیماً به SchoolStaffDashboard هدایت می‌شوند
-const STAFF_ROLES = ['teacher', 'admin', 'school_staff']
+// (نقش super_admin جداگانه و فقط به داشبورد مدیر کل می‌رود)
+const STAFF_ROLES = ['teacher', 'admin', 'school_staff', 'school_admin']
 
 function homeFor(user) {
-  return user?.role === 'student' ? '/dashboard' : '/staff'
+  if (user?.role === 'student') return '/dashboard'
+  if (user?.role === 'super_admin') return '/super-admin'
+  if (user?.role === 'school_admin') return '/school-admin'
+  return '/staff'
 }
 
 /** کارنامهٔ کیفی یک دانش‌آموز (کادر مدرسه) — «بازگشت به داشبورد مدرسه» همیشه به تب ۲ برمی‌گردد */
@@ -71,6 +78,7 @@ export default function App() {
       <main className={isLanding ? 'w-full flex-1' : 'mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-6 sm:py-8'}>
         <Routes>
           <Route path="/" element={<Landing />} />
+          <Route path="/contact" element={<ContactUsView />} />
 
           <Route element={<RequireAuth roles={['student']} />}>
             <Route path="/dashboard" element={<StudentDashboard />} />
@@ -79,9 +87,14 @@ export default function App() {
             <Route path="/report/:sessionId" element={<ReportView mode="student" />} />
           </Route>
 
+          <Route element={<RequireAuth roles={['super_admin']} />}>
+            <Route path="/super-admin" element={<SuperAdminDashboard />} />
+          </Route>
+
           <Route element={<RequireAuth roles={STAFF_ROLES} />}>
             <Route path="/staff" element={<SchoolStaffDashboard />} />
             <Route path="/staff/report/:studentId/:sessionId" element={<StaffReport />} />
+            <Route path="/school-admin" element={<SchoolAdminDashboard />} />
             {/* مسیرهای قدیمی — برای سازگاری به داشبورد جدید هدایت می‌شوند */}
             <Route path="/builder" element={<Navigate to="/staff" replace />} />
             <Route path="/teacher" element={<Navigate to="/staff" replace />} />
@@ -94,7 +107,9 @@ export default function App() {
 
       <footer className="no-print border-t border-slate-200/70 bg-white/70 py-4 backdrop-blur">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2 px-4 text-[11px] font-medium text-slate-500 sm:px-6">
-          <span className="font-bold text-brand-800">فهم‌یار</span>
+          <div className="flex items-center gap-3">
+            <span className="font-bold text-brand-800">فهم‌یار</span>
+          </div>
           {user ? <span className="text-slate-400">{user.full_name || user.username}</span> : <span>سامانهٔ فهم‌سنجی تشخیصی</span>}
         </div>
       </footer>

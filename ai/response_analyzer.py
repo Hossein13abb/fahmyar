@@ -23,13 +23,11 @@ from ai.model_abstraction import get_router
 from ai.json_sanitize import extract_json_object
 from ai.prompt_safe import fill
 from reports.fa_map import (
-    root_cause_text,
     normalize_dimension,
     normalize_exam_type,
     fa_text,
     dimension_fallback,
     feedback_fallback,
-    suggestion_fallback,
 )
 
 _VALID_STATUS = {s.value for s in EvidenceStatus}
@@ -130,50 +128,6 @@ def _has_decisive_misconception_marker(text: str) -> bool:
     scrubbed = _NEGATION_SCRUB_RE.sub("", text or "")  # «هیچ تضادی/اشتباهی …» بدفهمی نیست
     low = scrubbed.lower()
     return any(marker.lower() in low for marker in _MISCONCEPTION_MARKERS)
-
-
-# ── اعلام صریحِ «نمی‌دانم» = ذهنِ خالی از این مفهوم، نه «شواهد ناکافی» ──
-_LACK_OF_KNOWLEDGE_MARKERS = (
-    "نمی‌دانم", "نمیدانم", "نمیدونم", "نمی دونم",
-    "بلد نیستم", "بلد نیستم‌", "بلد نمی‌باشم", "بلد نیسم", "بلد نیستم ها",
-    "اطلاعی ندارم", "اطلاع ندارم", "هیچ اطلاعی ندارم", "هیچ اطلاعاتی ندارم",
-    "یادم نیست", "یادم نمیاد", "یادم نمی‌آید", "یادم نمییاد", "یادم نمیاد هیچ",
-    "نخوندم", "نخواندم", "نخونده بودم", "یاد نگرفته‌ام", "یاد نگرفتم",
-    "آموزش ندیدم", "آموخته نشده", "آموخته نشده بود",
-    "فراموش کردم", "فراموشم شده", "فراموشم",
-    "نمی‌فهمم", "نمیفهمم", "نمی فهمم چیزی",
-    "تسلط ندارم", "هیچی نمی‌دانم", "هیچ نمی‌دانم", "چیزی بلد نیستم",
-)
-_LACK_OF_KNOWLEDGE_FEEDBACK = (
-    "دانش‌آموز اعلام کرده که این مفهوم را درک نکرده یا آموزش ندیده است "
-    "و نیازمند یادگیری از صفر می‌باشد."
-)
-
-
-def _compact(text: Any) -> str:
-    """فاصله‌ها و نیم‌فاصله‌ها را حذف می‌کند تا «نمی دانم» و «نمی‌دانم» یکی شمرده شوند."""
-    return re.sub(r"[\s\u200c\u200d]+", "", str(text or ""))
-
-
-def _lacks_knowledge(text: str) -> bool:
-    """آیا پاسخِ خودِ دانش‌آموز صریحاً اعلام عدمِ دانش است؟"""
-    t = _compact(text)
-    if not t:
-        return False
-    return any(_compact(m) in t for m in _LACK_OF_KNOWLEDGE_MARKERS)
-
-
-def _apply_lack_of_knowledge(record: dict[str, Any], response_text: str) -> dict[str, Any]:
-    """پاسخ «نمی‌دانم» ⇒ ذهن خالی از این مفهوم ⇒ NEEDS_REVIEW قطعی (هرگز INSUFFICIENT_EVIDENCE/UNCLEAR نه)."""
-    if not _lacks_knowledge(response_text):
-        return record
-    record["status"] = EvidenceStatus.NEEDS_REVIEW.value
-    record["error_type"] = "lack_of_knowledge"
-    record["needs_teacher_review"] = False       # وضعیت روشن است؛ تصمیم با معلم و داوری انسانی است اما شواهد کافی و قاطع داریم
-    record["qualitative_feedback"] = _LACK_OF_KNOWLEDGE_FEEDBACK
-    record["reasoning"] = _LACK_OF_KNOWLEDGE_FEEDBACK
-    record["confidence"] = max(float(record.get("confidence") or 0.0), 0.9)
-    return record
 
 
 _HEDGE_WORDS = ("به نظر می‌رسد", "شاید", "ممکن است", "به‌نوعی", "تا حدی")
@@ -435,79 +389,4 @@ _EXAM_PROMPT = """شما «متخصص ارشد تشخیص آموزشیِ سخت�
 """
 
 
-async def analyze_exam(concept_name: str, propositions: list[str], items: list[dict]) -> dict[str, Any]:
-    """تحلیلِ کلِ زنجیرهٔ ۵ مرحله‌ای — delegate به موتورِ مقایسه‌ای (Cross-Check).
 
-    دیگر سؤال‌ها جداگانه نمره‌دهی نمی‌شوند. ``items`` همان شکلِ قدیمی را دارد:
-    {"question_id", "order", "exam_type", "text", "mapped_propositions",
-     "response_text"} و به‌علاوه می‌تواند "options", "correct_option_index",
-     "forbidden_words", "expected_logic", "stage_title" داشته باشد.
-    """
-    from ai.cross_check import analyze_stage_chain
-
-    rows: list[dict[str, Any]] = []
-    answers: dict[int, str] = {}
-    for index, item in enumerate(items or [], start=1):
-        if not isinstance(item, dict):
-            continue
-        try:
-            order = int(item.get("order") or index)
-        except (TypeError, ValueError):
-            order = index
-        rows.append(
-            {
-                "question_id": item.get("question_id"),
-                "order": order,
-                "exam_type": item.get("exam_type"),
-                "stage_title": item.get("stage_title"),
-                "text": item.get("text"),
-                "options": item.get("options") or [],
-                "correct_option_index": item.get("correct_option_index"),
-                "forbidden_words": item.get("forbidden_words") or [],
-                "expected_logic": item.get("expected_logic"),
-            }
-        )
-        answers[order] = str(item.get("response_text") or "")
-
-    return await analyze_stage_chain(concept_name, rows, answers)
-
-
-def _decisive_or_clear_record(item: dict[str, Any], fallback_prop: str) -> dict[str, Any]:
-    """همان قواعد نرمالایزر قاطع — خروجی دیکشنری (برای آزمون جامع)."""
-    status = str(item.get("status") or "UNCLEAR").upper().strip()
-    if status not in _VALID_STATUS:
-        status = EvidenceStatus.UNCLEAR.value
-    etype = str(item.get("evidence_type") or "weak_confirming").lower().strip()
-    if etype not in _VALID_EVIDENCE_TYPES:
-        etype = "weak_confirming"
-    error_type = str(item.get("error_type") or "none").lower().strip()
-    if error_type not in _VALID_ERROR_TYPES:
-        error_type = "none"
-    try:
-        confidence = min(1.0, max(0.0, float(item.get("confidence", 0.0) or 0.0)))
-    except (TypeError, ValueError):
-        confidence = 0.0
-    reasoning = _strip_hedges(str(item.get("reasoning") or "").strip()) or "بدون توضیح تحلیل‌گر"
-    feedback = _strip_hedges(str(item.get("qualitative_feedback") or reasoning).strip())
-    decisive_text = _has_decisive_misconception_marker(reasoning + " " + feedback)
-    decisive_struct = error_type == "conceptual" and (
-        etype in ("strong_contradicting", "weak_contradicting") or status == EvidenceStatus.NEEDS_REVIEW.value
-    )
-    if decisive_text:
-        status, confidence, needs_review = EvidenceStatus.NEEDS_REVIEW.value, 0.95, False
-    elif decisive_struct:
-        status, confidence, needs_review = EvidenceStatus.NEEDS_REVIEW.value, max(confidence, 0.9), False
-    else:
-        needs_review = bool(item.get("needs_teacher_review", False))
-    reasoning = fa_text(reasoning, feedback_fallback(status))
-    feedback = fa_text(feedback or reasoning, feedback_fallback(status))
-    return {
-        "proposition_id": str(item.get("proposition_id") or fallback_prop).strip() or fallback_prop,
-        "status": status,
-        "evidence_type": etype,
-        "reasoning": reasoning,
-        "confidence": confidence,
-        "error_type": error_type,
-        "needs_teacher_review": needs_review,
-        "qualitative_feedback": feedback or reasoning,
-    }

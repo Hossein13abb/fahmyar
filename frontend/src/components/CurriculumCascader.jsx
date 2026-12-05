@@ -1,10 +1,8 @@
-import { useEffect, useMemo, useState } from 'react'
-import { BookOpen, Check, ChevronDown, ChevronLeft, GraduationCap, Layers, Sparkles, X } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { BookOpen, Check, ChevronLeft, Sparkles, X } from 'lucide-react'
 import {
   GRADE_LABELS,
-  IRAN_CURRICULUM_DATA,
   MAJOR_LABELS,
-  TOTAL_CONCEPTS,
   getChapters,
   getConcepts,
   getSubjects,
@@ -25,17 +23,18 @@ import { toFarsiNumber } from '../utils/faNumbers'
  * هر پله یک ``<fieldset>`` با ``legend`` است، انتخاب‌ها ``role="radio"``
  * هستند (نه دکمه‌های تزئینی)، و همیشه متنِ «گامِ بعدی» زیرِ دسترس است.
  */
-function StepShell({ index, label, hint, done, active, children }) {
+function StepShell({ index, label, hint, done, active, children, innerRef }) {
   // چیدمانِ دو‌ستونی: ریلِ باریکِ راست برای شماره+عنوان، ستونِ پهن برای گزینه‌ها.
   // دلیل: در چیدمانِ تک‌ستونی، یک کادرِ ۱۱۰۰px‌ای با دو پیلِ کوچک در گوشه
   // «خالی» به‌نظر می‌رسید. ریلِ ثابت این خالی‌بودن را پر می‌کند و روی موبایل
   // به هم می‌ریزد (flex-col).
   return (
     <div
+      ref={innerRef}
       role="group"
       aria-label={label}
       aria-disabled={!active && !done}
-      className={`flex flex-col gap-2.5 rounded-2xl border p-3 transition-colors sm:flex-row sm:items-start sm:gap-4 sm:p-3.5 ${
+      className={`scroll-mt-24 flex flex-col gap-2.5 rounded-2xl border p-3 transition-colors sm:flex-row sm:items-start sm:gap-4 sm:p-3.5 ${
         active
           ? 'border-brand-300 bg-white'
           : done
@@ -68,7 +67,7 @@ function StepShell({ index, label, hint, done, active, children }) {
   )
 }
 
-/** کپسولِ انتخاب — دکمهٔ قابلِ کلیک با وضعیتِ واضح. */
+/** کپسولِ انتخاب — کارتِ تمام‌عرض با وضعیتِ واضح، متنِ درشتِ وسط‌چین. */
 function Pill({ selected, onClick, children, disabled }) {
   return (
     <button
@@ -77,10 +76,10 @@ function Pill({ selected, onClick, children, disabled }) {
       disabled={disabled}
       role="radio"
       aria-checked={selected}
-      className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-[12px] font-bold transition focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-400 focus-visible:ring-offset-1 disabled:cursor-not-allowed disabled:opacity-50 ${
+      className={`flex w-full items-center justify-center gap-1.5 rounded-xl border px-4 py-3 text-center text-[13.5px] font-extrabold transition duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 focus-visible:ring-offset-1 disabled:cursor-not-allowed disabled:opacity-50 ${
         selected
-          ? 'border-brand-700 bg-brand-700 text-white shadow-sm'
-          : 'border-slate-200 bg-white text-slate-700 hover:border-brand-300 hover:bg-brand-50'
+          ? 'border-indigo-300 bg-indigo-50 text-indigo-700 ring-2 ring-indigo-500 shadow-sm'
+          : 'border-slate-200 bg-white text-slate-700 hover:-translate-y-0.5 hover:border-indigo-300 hover:bg-indigo-50/60 hover:text-indigo-700 hover:shadow-sm'
       }`}
     >
       {selected && <Check className="h-3.5 w-3.5" strokeWidth={3} />}
@@ -104,6 +103,16 @@ export default function CurriculumCascader({ value, onChange, disabled = false }
   const [conceptId, setConceptId] = useState(value?.conceptId ?? '')
   // روی موبایل، پله‌های حل‌شده جمع می‌شوند تا صفحه بلند نشود.
   const [openStep, setOpenStep] = useState(1)
+  // ارجاع به کادرِ هر پله برای اسکرولِ نرم به گامِ بعدی پس از هر انتخاب.
+  const stepRefs = useRef({})
+
+  // صفحه را با انیمیشنِ نرم به بالای گامِ تازه‌بازشده می‌برد تا لیستِ
+  // کتاب‌ها/سرفصل‌ها بدونِ اسکرولِ دستی در دیدِ کاربر قرار بگیرد.
+  const scrollToStep = (step) => {
+    setTimeout(() => {
+      stepRefs.current[step]?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    }, 80)
+  }
 
   const subjects = useMemo(() => (major && grade ? getSubjects(major, grade) : []), [major, grade])
   const chapters = useMemo(() => (subjectId ? getChapters(subjectId) : []), [subjectId])
@@ -128,6 +137,7 @@ export default function CurriculumCascader({ value, onChange, disabled = false }
     setChapterId('')
     setConceptId('')
     setOpenStep(2)
+    scrollToStep(2)
   }
   const pickGrade = (g) => {
     setGrade(g)
@@ -135,17 +145,20 @@ export default function CurriculumCascader({ value, onChange, disabled = false }
     setChapterId('')
     setConceptId('')
     setOpenStep(3)
+    scrollToStep(3)
   }
   const pickSubject = (id) => {
     setSubjectId(id)
     setChapterId('')
     setConceptId('')
     setOpenStep(4)
+    scrollToStep(4)
   }
   const pickChapter = (id) => {
     setChapterId(id)
     setConceptId('')
     setOpenStep(5)
+    scrollToStep(5)
   }
   const pickConcept = (id) => {
     setConceptId(id)
@@ -169,8 +182,9 @@ export default function CurriculumCascader({ value, onChange, disabled = false }
         hint="کدام رشته‌ای؟"
         done={Boolean(major)}
         active={openStep === 1}
+        innerRef={(el) => { stepRefs.current[1] = el }}
       >
-        <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="رشته">
+        <div className="grid w-full grid-cols-2 gap-3" role="radiogroup" aria-label="رشته">
           {Object.entries(MAJOR_LABELS).map(([key, label]) => (
             <Pill
               key={key}
@@ -186,8 +200,15 @@ export default function CurriculumCascader({ value, onChange, disabled = false }
 
       {/* ── پله ۲: پایه ── */}
       {major && (
-        <StepShell index={2} label="پایه" hint="کدام سالِ تحصیلی؟" done={Boolean(grade)} active={openStep === 2}>
-          <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="پایه">
+        <StepShell
+          index={2}
+          label="پایه"
+          hint="کدام سالِ تحصیلی؟"
+          done={Boolean(grade)}
+          active={openStep === 2}
+          innerRef={(el) => { stepRefs.current[2] = el }}
+        >
+          <div className="grid w-full grid-cols-3 gap-3" role="radiogroup" aria-label="پایه">
             {Object.entries(GRADE_LABELS).map(([key, label]) => (
               <Pill key={key} selected={grade === key} onClick={() => pickGrade(key)} disabled={disabled}>
                 {label}
@@ -205,6 +226,7 @@ export default function CurriculumCascader({ value, onChange, disabled = false }
           hint={`${toFarsiNumber(subjects.length)} کتاب برای این رشته و پایه`}
           done={Boolean(subjectId)}
           active={openStep === 3}
+          innerRef={(el) => { stepRefs.current[3] = el }}
         >
           <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3" role="radiogroup" aria-label="درس">
             {subjects.map((sub) => {
@@ -255,6 +277,7 @@ export default function CurriculumCascader({ value, onChange, disabled = false }
           hint={`${toFarsiNumber(chapters.length)} فصل`}
           done={Boolean(chapterId)}
           active={openStep === 4}
+          innerRef={(el) => { stepRefs.current[4] = el }}
         >
           <div className="max-h-64 space-y-1 overflow-y-auto pl-0.5" role="radiogroup" aria-label="فصل">
             {chapters.map((ch) => {
@@ -297,6 +320,7 @@ export default function CurriculumCascader({ value, onChange, disabled = false }
           hint={`${toFarsiNumber(concepts.length)} مفهوم در این فصل`}
           done={Boolean(conceptId)}
           active
+          innerRef={(el) => { stepRefs.current[5] = el }}
         >
           <div className="max-h-72 space-y-1 overflow-y-auto pl-0.5" role="radiogroup" aria-label="مفهوم کلیدی">
             {concepts.map((c) => {
@@ -323,8 +347,15 @@ export default function CurriculumCascader({ value, onChange, disabled = false }
                   >
                     {isSel && <Check className="h-2.5 w-2.5" strokeWidth={4} />}
                   </span>
-                  <span className="min-w-0 flex-1 text-[12px] font-bold leading-6 text-slate-800">
-                    {c.title}
+                  <span className="min-w-0 flex-1 text-right">
+                    <span className="block text-[12px] font-bold leading-6 text-slate-800">
+                      {c.title}
+                    </span>
+                    {c.focusPoints?.length > 0 && (
+                      <span className="block text-[10px] leading-4 text-slate-400">
+                        {toFarsiNumber(c.focusPoints.length)} نکتهٔ کانونی
+                      </span>
+                    )}
                   </span>
                 </button>
               )
@@ -375,5 +406,3 @@ export default function CurriculumCascader({ value, onChange, disabled = false }
     </div>
   )
 }
-
-export { TOTAL_CONCEPTS, IRAN_CURRICULUM_DATA }

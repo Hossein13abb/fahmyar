@@ -4,7 +4,7 @@
 ۱. پرامپت سیستم را با قید اکیدِ سرفصل‌های نظام جدید ایران و بخش BANNED TOPICS (بدون مباحث حذف‌شده مانند انتگرال در حسابان و معادلهٔ بیضی در هندسه دوازدهم) می‌سازد.
 ۲. نسبتِ «سؤالات بانک آزمون استاندارد» (`100 - ai_ratio`) به «سؤالات تشخیصی هوش مصنوعی» (`ai_ratio`) را اعمال می‌کند.
 ۳. قاعدهٔ اکیدِ Double-Escape برای بک‌اسلش‌های LaTeX درون رشته‌های JSON، منطق هوشمند/اختیاری برای `diagram_svg` و کالیبراسیون دقیق سطح سختی (`DIFFICULTY CALIBRATION`) را در پرامپت سیستم قرار می‌دهد.
-۴. با حلقهٔ تلاش مجدد چندمدلی (`for attempt in range(3):`) و `safe_parse_json` در صورت شکست پارس JSON یا مدل اول، به‌طور خودکار با مدل رایگان بعدی تلاش می‌کند.
+۴. با حلقهٔ تلاش مجدد دوبخشی (`for attempt in range(2):`) و `safe_parse_json`؛ هر دو تلاش دقیقاً روی مدلِ پین‌شدهٔ تسک (`google/gemini-3.8-flash` از طریق نگاشتِ `_TASK_PINNED_MODEL` در `model_abstraction`) ارسال می‌شوند — بدونِ هیچ پسوندی — و در صورت پاسخِ ناقص (کمتر از تعداد درخواستی) کل تلاش تکرار می‌شود.
 ۵. پیش از ارسال پاسخ JSON به فرانت‌اند، تمام ارقام انگلیسی (`0123456789`) را با `to_persian_numbers` به ارقام فارسی (`۰۱۲۳۴۵۶۷۸۹`) تبدیل می‌کند.
 """
 from __future__ import annotations
@@ -16,16 +16,19 @@ from typing import Any, Callable, Optional
 
 from ai.json_sanitize import extract_json_array, restore_latex_commands, safe_parse_json
 from ai.prompt_safe import fill
-from ai.model_abstraction import get_router
+from ai.model_abstraction import get_router, pinned_model_for_task
 
 logger = logging.getLogger(__name__)
 
-# فهرست مدل‌های رایگان جایگزین برای حلقهٔ تلاش مجدد ۳ مرحله‌ای
+# فهرست مدل‌های رایگان جایگزین برای حلقهٔ تلاش مجددِ `question_generator`
+# (تسکِ `generate_question`). پیش‌نمایشِ آزمون (`generate_konkur_preview`)
+# دیگر از این فهرست استفاده نمی‌کند و دقیقاً روی پینِ gemini می‌ماند.
+# مدل‌های قبلی (gemma-4-*:free) با 429 (Google AI Studio) و nemotron-3.5-lightning با
+# finish_reason=length (content خالی) شکست می‌خوردند و زنجیرهٔ fallback را بی‌اثر می‌کردند.
 FALLBACK_FREE_MODELS = [
-    "meta-llama/llama-3.3-70b-instruct:free",
-    "qwen/qwen-2.5-coder-32b-instruct:free",
-    "deepseek/deepseek-r1:free",
-    "mistralai/mistral-7b-instruct:free",
+    "nvidia/nemotron-3-ultra-550b-a55b:free",
+    "nvidia/nemotron-3.5-super-vl:free",
+    "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
 ]
 
 
@@ -75,13 +78,32 @@ DIFFICULTY_MAP_FA = {
 }
 
 
+#: قانونِ تخلف‌ناپذیرِ محدودهٔ کتاب‌های درسیِ رسمی (چاپ ۱۴۰۵).
+#:
+#: یک منبعِ واحدِ حقیقت است که در **هر** فراخوانیِ مدل تزریق می‌شود:
+#:   * ``ai.stage_chain.build_booklet_prompt`` (هر ۵ مرحله و تولیدِ دفترچه)
+#:   * ``api.routes_exams.generate_ai_draft`` (طراحیِ آزمون با هوش مصنوعی)
+#:   * ``ai.exam_generator`` (پرامپتِ سیستمیِ آزمونِ کنکوری)
+#: تغییرِ متن فقط از همین‌جا انجام می‌شود تا هیچ پرامپتی از قلم نیفتد.
+CURRICULUM_LAW_1405 = (
+    "قانون تخلف‌ناپذیر و خط قرمز مطلق — محدوده کتب درسی مصوب آموزش و پرورش (چاپ ۱۴۰۵):\n"
+    "تو در نقش طراح ارشد سازمان پژوهش و برنامه‌ریزی آموزشی و دبیرخانه کشوری سنجش امتحانات نهایی ایران هستی.\n"
+    "۱. محتوای سوالات، گزینه‌ها، واژگان و مفاهیم باید منحصراً و بدون کوچک‌ترین استثنا، منطبق بر متن صریح، فعالیت‌ها و تمرین‌های کتاب‌های درسی رسمی دوره دوم متوسطه (چاپ ۱۴۰۵) باشد.\n"
+    "۲. هرگونه استفاده از مفاهیم، قضایا، تعاریف و اصطلاحات دانشگاهی، المپیادی، کتب کمک‌آموزشی یا مقاطع بالاتر که در کتاب درسی دانش‌آموز وجود ندارد، خطای فاحش است و آزمون را به کلی باطل می‌کند.\n"
+    "۳. قانون طلایی عدم قطعیت: اگر حتی ۱ درصد تردید داری که واژه‌ای یا مفهومی در متن کتاب درسی پایه مربوطه تدریس شده یا نه، اکیداً و مطلقاً حق استفاده از آن را نداری!\n"
+    "۴. فرض کن مخاطب تو دانش‌آموزی است که فقط و فقط صفحات رسمی کتاب وزارتی را خوانده و هیچ منبع اضافه‌ای ندیده است. سوال مفهومی یعنی به چالش کشیدن همان مطالب صریح کتاب، نه آوردن مفاهیم خارج از کتاب!"
+)
+
+
 SYSTEM_SYLLABUS_WARNING = (
-    "CRITICAL SYLLABUS RULE (Nezam Jadid - نظام جدید 1397 onwards):\n"
-    "You MUST generate questions exclusively compliant with the updated Iranian 6-3-3 high school textbooks published AFTER 1397 (2018).\n\n"
+    CURRICULUM_LAW_1405 + "\n\n"
+    "CRITICAL SYLLABUS RULE (Nezam Jadid — آخرین ویرایش کتاب‌های درسی ۱۴۰۵):\n"
+    "You MUST generate questions exclusively compliant with the updated Iranian 6-3-3 high school textbooks (latest 1405 editions).\n\n"
     "BANNED NEZAM-GHADIM TOPICS (STRICTLY FORBIDDEN):\n"
     "- Integrals (انتگرال) in Hesaban 2.\n"
     "- General & Standard Equations of Ellipse/Hyperbola (معادله بیضی و هذلولی) in Geometry 3 - Only focus on the definition/focal properties.\n"
     "- Matrix Inverses of 3x3 matrices (معکوس ماتریس 3x3).\n"
+    "- Euclidean Algorithm (الگوریتم اقلیدس) and Linear Diophantine Equations (معادلهٔ سیال دیوفانتی) in Discrete Mathematics 12 — removed from the current textbook.\n"
     "- Obsolete physics topics removed post-1397.\n\n"
     "Only include topics explicitly present in current 10th, 11th, and 12th grade Iranian textbooks.\n"
     "Do NOT use these banned concepts under any circumstances."
@@ -169,6 +191,7 @@ KONKUR_EXAM_SYSTEM_PROMPT = """{syllabus_warning}
 ۱. دقیقاً {count} سؤالِ چهارگزینه‌ایِ استاندارد نظام جدید ایران طراحی کن.
    - هشدار بسیار مهم: مباحث حذف‌شده از کتاب‌های درسی نظام جدید ایران (مانند «انتگرال» در حسابان، «معادلهٔ بیضی» و فرم استاندارد آن در هندسه دوازدهم — صرفاً تعریف و ویژگی‌های کانونی بیضی مجاز است — یا هر مبحث خارج از کتاب درسی) مطلقاً نباید در سؤالات یا گزینه‌ها بیاید.
    - تمام اعداد، فرمول‌های عددی و ضرایب در متن سؤال، گزینه‌ها و پاسخ تشریحی باید با ارقام فارسی (۰۱۲۳۴۵۶۷۸۹) نوشته شوند.
+   - استثنای مطلقِ JSON: مقادیرِ عددیِ ساختاری یعنی `id` و `correct_answer` باید «فقط» با ارقام انگلیسی (0، 1، 2، 3، 4) نوشته شوند (مثلاً "correct_answer": 2)؛ ارقام فارسی در این دو کلید آرایهٔ JSON را نامعتبر می‌کند. ارقام فارسی فقط درونِ رشته‌ها (متن سؤال، گزینه‌ها، explanation) مجاز است.
 ۲. سؤالات را دقیقاً بر اساس پیکربندی هر درس (`SUBJECT_CONFIGS`) بین درس‌های انتخاب‌شده ({subjects_labels}) تقسیم کن:
    - برای هر درس، دقیقاً به تعداد `count` مشخص‌شده، با سطح دشواری `difficulty` آن درس (آسان / متوسط / سخت / کنکوری) و صرفاً از ریز‌مباحث انتخاب‌شده (`subTopics`) سؤال طرح کن.
    - اگر برای درسی ریز‌مبحث انتخاب نشده بود، از مباحث رسمی کتاب درسی همان پایه طرح کن.
@@ -241,19 +264,39 @@ async def generate_exam_questions(
     prompt: str,
     validator_fn: Optional[Callable[[Any], list[dict[str, Any]]]] = None,
     temperature: float = 0.8,
+    expected_count: int = 0,
 ) -> tuple[list[dict[str, Any]], Optional[Exception]]:
-    """حلقهٔ تلاش مجدد ۳ مرحله‌ای بین مدل‌های رایگان با پارس مقاوم JSON (safe_parse_json).
+    """حلقهٔ تلاش مجدد ۲ مرحله‌ای روی مدلِ پین‌شدهٔ تسک با پارس مقاوم JSON (safe_parse_json).
 
     خروجی: `(questions, last_provider_exc)`
-    - اگر در هر یک از ۳ تلاش، آرایهٔ معتبر سؤال‌ها استخراج شود، بلافاصله برمی‌گرداند.
-    - اگر تلاش اول با خطای پارس JSON یا خطای مدل مواجه شود، هشدار لاگ شده و بلافاصله با مدل بعدی در `FALLBACK_FREE_MODELS` تکرار می‌شود.
+    - هر دو تلاش با `model_override=None` به روتر می‌روند تا پینِ تسک
+      (`generate_konkur_preview` → `google/gemini-3.8-flash`، بدونِ هیچ پسوندی)
+      عیناً اعمال شود؛ هیچ مدلِ رایگانی جایش را نمی‌گیرد.
+    - اگر در هر یک از ۲ تلاش، آرایهٔ معتبر سؤال‌ها استخراج شود، بلافاصله برمی‌گرداند.
+    - اگر `expected_count > 0` باشد، پاسخِ ناقص (کمتر از تعداد درخواستی) هم تلاشِ
+      مجدد را فعال می‌کند.
+    - اگر همهٔ تلاش‌ها ناقص باشند، بهترین نتیجهٔ جزئی بازگردانده می‌شود تا کاربر
+      به‌جای خطا، سؤال‌های ساخته‌شده را ببیند.
+    - زمان‌بندی هر تلاش: مهلت از تنظیمات OPENROUTER_TIMEOUT_SECONDS (پیش‌فرض ۱۸۰ ثانیه) خوانده می‌شود.
+      لاگِ دقیقِ شروع/پایان و مدت پردازش در کنسول چاپ می‌شود تا عیب‌یابی راحت‌تر باشد.
     """
+    import time
     router = get_router()
     last_provider_exc: Optional[Exception] = None
+    last_parse_exc: Optional[Exception] = None
     received_any_response = False
+    best_partial: list[dict[str, Any]] = []
 
-    for attempt in range(3):
-        candidate_model = FALLBACK_FREE_MODELS[attempt % len(FALLBACK_FREE_MODELS)] if attempt > 0 else None
+    start_overall = time.monotonic()
+    print(f"[ExamGenerator] === شروع تولید پیش‌نمایش آزمون === (تلاش‌های مجاز: ۲، تعداد درخواستی: {expected_count or '—'})")
+
+    task_pin = pinned_model_for_task("generate_konkur_preview") or "default"
+    for attempt in range(2):  # کاهش از ۳ به ۲ تلاش برای جلوگیری از تایم‌اوتِ کل
+        # هر دو تلاش بدونِ override می‌روند تا روتر پینِ تسک (gemini) را عیناً اعمال کند.
+        candidate_model = None
+        attempt_start = time.monotonic()
+        model_name = task_pin
+        print(f"[ExamGenerator] تلاش {attempt + 1}/2 — مدل: {model_name} — شروع")
         try:
             try:
                 response = await router.generate(
@@ -269,37 +312,77 @@ async def generate_exam_questions(
                     temperature=temperature,
                 )
             received_any_response = True
+            attempt_duration = time.monotonic() - attempt_start
+            print(f"[ExamGenerator] تلاش {attempt + 1}/2 — مدل: {model_name} — موفق در {attempt_duration:.1f}s")
         except Exception as exc:
+            attempt_duration = time.monotonic() - attempt_start
             last_provider_exc = exc
             logger.warning(
-                "[ExamGenerator] Attempt %d/3 model call failed (model=%s): %s",
+                "[ExamGenerator] Attempt %d/2 model call failed (model=%s) after %.1fs: %s",
                 attempt + 1,
-                candidate_model or "default",
+                model_name,
+                attempt_duration,
                 exc,
             )
-            print(f"[ExamGenerator] Attempt {attempt + 1}/3 model call failed (model={candidate_model or 'default'}): {exc}")
+            print(f"[ExamGenerator] تلاش {attempt + 1}/2 — مدل: {model_name} — شکست پس از {attempt_duration:.1f}s: {exc}")
             continue
 
         try:
             raw_questions = extract_json_array(response.text or "")
             raw_questions = restore_latex_commands(raw_questions)
             questions = validator_fn(raw_questions) if validator_fn else raw_questions
-            if questions:
+            if len(questions) > len(best_partial):
+                best_partial = questions
+            if questions and (expected_count <= 0 or len(questions) >= expected_count):
+                total_duration = time.monotonic() - start_overall
+                print(f"[ExamGenerator] === تولید کامل شد در {total_duration:.1f}s — {len(questions)} سؤال ===")
                 return restore_latex_commands(questions), None
-            logger.warning(
-                "[ExamGenerator] Attempt %d/3 returned empty validated questions (model=%s); retrying...",
-                attempt + 1,
-                getattr(response, "model_name", candidate_model or "default"),
-            )
+            if questions:
+                logger.warning(
+                    "[ExamGenerator] Attempt %d/2 returned %d/%d questions (model=%s); retrying...",
+                    attempt + 1,
+                    len(questions),
+                    expected_count,
+                    getattr(response, "model_name", model_name),
+                )
+                print(
+                    f"[ExamGenerator] تلاش {attempt + 1}/2 — مدل: {model_name} — "
+                    f"پاسخ ناقص ({len(questions)} از {expected_count})، تلاش مجدد..."
+                )
+                last_parse_exc = RuntimeError(
+                    f"مدل فقط {len(questions)} سؤال از {expected_count} سؤالِ درخواستی را تولید کرد"
+                )
+            else:
+                logger.warning(
+                    "[ExamGenerator] Attempt %d/2 returned empty validated questions (model=%s); retrying...",
+                    attempt + 1,
+                    getattr(response, "model_name", model_name),
+                )
+                print(f"[ExamGenerator] تلاش {attempt + 1}/2 — مدل: {model_name} — لیست سؤال خالی، تلاش مجدد...")
+                last_parse_exc = RuntimeError(
+                    "خروجی مدل هیچ سؤال معتبری نداشت (اعتبارسنجی همهٔ آیتم‌ها را رد کرد)"
+                )
         except Exception as parse_exc:
-            logger.warning(
-                "[ExamGenerator] Attempt %d/3 JSON parse failed (model=%s): %s; retrying with next model...",
+            last_parse_exc = parse_exc
+            # لاگ کردن پاسخ خام مدل برای عیب‌یابی
+            raw_text = response.text or ""
+            logger.error(
+                "[ExamGenerator] Attempt %d/2 JSON parse failed (model=%s): %s\nRaw response (first 3000 chars): %s",
                 attempt + 1,
-                getattr(response, "model_name", candidate_model or "default"),
+                getattr(response, "model_name", model_name),
                 parse_exc,
+                raw_text[:3000],
             )
-            print(f"[ExamGenerator] Attempt {attempt + 1}/3 JSON parse failed: {parse_exc}")
+            print(f"[ExamGenerator] تلاش {attempt + 1}/2 — مدل: {model_name} — خطای پارس JSON: {parse_exc}")
 
+    total_duration = time.monotonic() - start_overall
+    print(f"[ExamGenerator] === تمام تلاش‌ها ناموفق ماندند در {total_duration:.1f}s ===")
+    if best_partial:
+        print(
+            f"[ExamGenerator] بازگشت با بهترین پاسخِ جزئی: {len(best_partial)} سؤال "
+            f"(درخواستی: {expected_count})"
+        )
+        return restore_latex_commands(best_partial), None
     if not received_any_response and last_provider_exc is not None:
         return [], last_provider_exc
-    return [], None
+    return [], last_parse_exc or last_provider_exc

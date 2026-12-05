@@ -19,6 +19,7 @@ from typing import Any, Optional
 
 from ai.booklet_cache import booklet_cache_key, get_cached_booklet, put_cached_booklet
 from ai.brand_terms import PUBLIC_STAGE_BY_TYPE, PUBLIC_STAGE_TITLES
+from ai.exam_generator import CURRICULUM_LAW_1405
 from ai.json_sanitize import extract_json_object, extract_json_object_resilient
 from ai.model_abstraction import get_router
 from ai.prompt_safe import fill
@@ -96,9 +97,9 @@ Never output raw LaTeX commands outside `$ ... $`.
 Even inside LaTeX blocks, use Persian numbers (۰۱۲۳۴۵۶۷۸۹): `$۲x + ۵ = ۱۲$`.
 CRITICAL JSON ESCAPING RULE: double-escape all LaTeX in the JSON (`\\frac`, `\\sqrt`, `\\theta`, `\\vec`). Never escape the `$` delimiter.
 
-CRITICAL SYLLABUS RULE (نظام جدید ۱۳۹۷ به بعد):
-Only generate questions compliant with Iranian high-school textbooks published after 1397.
-FORBIDDEN: integrals in حسابان ۲, general equations of ellipse/hyperbola, 3x3 matrix inverses, obsolete pre-1397 physics topics.
+CRITICAL SYLLABUS RULE (خط قرمز — چاپ ۱۴۰۵):
+The absolute curriculum law below overrides every other instruction: only content explicitly present in the official 1405 second-cycle high-school textbooks.
+FORBIDDEN: anything not taught in the student's own textbook (university-level, olympiad, supplementary books, higher grades).
 
 ═══════════════════════════════════════════════════════════════
 شما «طراحِ ارشدِ آزمونِ فهم‌سنجی شناختی» هستید. برای مفهوم «{concept}»
@@ -197,6 +198,20 @@ FORBIDDEN: integrals in حسابان ۲, general equations of ellipse/hyperbola,
    درستِ خودش در مرحله ۲ را نقض می‌کند یا نه.
 
 ───────────────────────────────────────────────────────────────
+قانون تولید شکل (FIGURE_GENERATION_LAW)
+───────────────────────────────────────────────────────────────
+- مقدار پیش‌فرض `figure_svg` باید دقیقاً null باشد. تولید شکل در بیش از ۸۵٪ سوالات غیرمجاز است.
+- شکل SVG فقط و فقط در صورتی مجاز است که صورت سوال ماهیتاً «تصویری/نموداری» باشد و حل آن بدون دیدن شکل ۱۰۰٪ ناممکن باشد.
+- مصادیق مجاز:
+  ۱. سوالات تحلیلی نمودار تابع در حسابان/فیزیک (خواندن اکسترمم، تقعر یا حرکت از روی نمودار f یا v-t).
+  ۲. شکل‌های هندسی مرکب با چند خط متقاطع، زوایا یا دوایر مماس که روابطشان در متن قابل بیان نیست.
+- مصادیق اکیداً ممنوع:
+  ۱. تولید شکل‌های تزئینی یا نمادین (مثل کشیدن یک مثلث ساده وقتی ابعاد در متن سوال آمده).
+  ۲. سوالات جبری، فرمولی، استدلالی و تعاریف.
+- کدهای SVG مجاز: کد معتبر، تمیز، دارای viewBox استاندارد (حداکثر 400x300)، با خطوط و فونت‌های واضح و بدون جاوااسکریپت. فقط تگ‌های svg/rect/circle/line/polyline/text.
+- اگر در مجاز بودنِ شکل کوچک‌ترین شک داری، دقیقاً `null` برگردان. هر سؤالِ خروجی **باید** فیلدِ "figure_svg" را داشته باشد (null یا رشتهٔ SVG کامل).
+
+───────────────────────────────────────────────────────────────
 قواعدِ قطعیِ خروجی
 ───────────────────────────────────────────────────────────────
 ۱. فقط JSON معتبر برگردانید — هیچ متنِ توضیحی قبل یا بعد از آن، حتی یک کلمه.
@@ -226,52 +241,62 @@ FORBIDDEN: integrals in حسابان ۲, general equations of ellipse/hyperbola,
   "questions": [
     {"order": 1, "exam_type": "philosophy", "stage_title": "سؤال مفهومی",
      "text": "چراییِ پیدایشِ مفهوم...", "difficulty": "medium", "cognitive_type": "conceptual",
+     "figure_svg": null,
      "options": null, "correct_option_index": null, "forbidden_words": [],
      "expected_logic": "...", "mapped_propositions": []},
 
     {"order": 2, "exam_type": "philosophy", "stage_title": "سؤال مفهومی",
      "text": "تفاوتِ نگاهِ روزمره با نگاهِ علمی...", "difficulty": "medium", "cognitive_type": "conceptual",
+     "figure_svg": null,
      "options": null, "correct_option_index": null, "forbidden_words": [],
      "expected_logic": "...", "mapped_propositions": []},
 
     {"order": 3, "exam_type": "mask_mcq", "stage_title": "سؤال چهارگزینه‌ای",
      "text": "...", "difficulty": "medium", "cognitive_type": "computational",
+     "figure_svg": null,
      "options": ["گزینه ۱", "گزینه ۲", "گزینه ۳", "گزینه ۴"], "correct_option_index": 1,
      "forbidden_words": [], "expected_logic": "...", "mapped_propositions": []},
 
     {"order": 4, "exam_type": "mask_mcq", "stage_title": "سؤال چهارگزینه‌ای",
      "text": "...", "difficulty": "medium", "cognitive_type": "computational",
+     "figure_svg": null,
      "options": ["گزینه ۱", "گزینه ۲", "گزینه ۳", "گزینه ۴"], "correct_option_index": 2,
      "forbidden_words": [], "expected_logic": "...", "mapped_propositions": []},
 
     {"order": 5, "exam_type": "perturbation", "stage_title": "پیش‌بینی رفتار پدیده",
      "text": "...", "difficulty": "hard", "cognitive_type": "conceptual",
+     "figure_svg": null,
      "options": null, "correct_option_index": null, "forbidden_words": [],
      "expected_logic": "...", "mapped_propositions": []},
 
     {"order": 6, "exam_type": "perturbation", "stage_title": "پیش‌بینی رفتار پدیده",
      "text": "...", "difficulty": "hard", "cognitive_type": "conceptual",
+     "figure_svg": null,
      "options": null, "correct_option_index": null, "forbidden_words": [],
      "expected_logic": "...", "mapped_propositions": []},
 
     {"order": 7, "exam_type": "debugging", "stage_title": "بررسی استدلال علمی",
      "text": "امیر می‌گوید: «...» — سوتیِ او کجاست؟", "difficulty": "hard", "cognitive_type": "conceptual",
+     "figure_svg": null,
      "options": null, "correct_option_index": null, "forbidden_words": [],
      "expected_logic": "...", "mapped_propositions": []},
 
     {"order": 8, "exam_type": "debugging", "stage_title": "بررسی استدلال علمی",
      "text": "سارا می‌گوید: «...» — سوتیِ او کجاست؟", "difficulty": "hard", "cognitive_type": "conceptual",
+     "figure_svg": null,
      "options": null, "correct_option_index": null, "forbidden_words": [],
      "expected_logic": "...", "mapped_propositions": []},
 
     {"order": 9, "exam_type": "feynman_synthesis", "stage_title": "توضیح ساده و شهودی",
      "text": "جنبهٔ اول را برای بچهٔ ۱۰ ساله توضیح بده...", "difficulty": "hard", "cognitive_type": "combined",
+     "figure_svg": null,
      "options": null, "correct_option_index": null,
      "forbidden_words": ["کلمه ۱", "کلمه ۲", "کلمه ۳", "کلمه ۴"],
      "expected_logic": "...", "mapped_propositions": []},
 
     {"order": 10, "exam_type": "feynman_synthesis", "stage_title": "توضیح ساده و شهودی",
      "text": "جنبهٔ دوم را برای بچهٔ ۱۰ ساله توضیح بده...", "difficulty": "hard", "cognitive_type": "combined",
+     "figure_svg": null,
      "options": null, "correct_option_index": null,
      "forbidden_words": ["کلمه ۵", "کلمه ۶", "کلمه ۷", "کلمه ۸"],
      "expected_logic": "...", "mapped_propositions": []}
@@ -567,11 +592,6 @@ _MATH_KEYWORDS = (
 _MATH_SUBJECT_SLUGS = frozenset({"math", "calculus", "geometry", "discrete", "statistics"})
 
 
-def is_math_domain(subject: str = "", topic: str = "", chapter: str = "") -> bool:
-    """تشخیصِ دامنهٔ ریاضیات صوری/هندسه از روی درس، مبحث یا فصل."""
-    return is_math_subject(subject, f"{topic} {chapter}".strip())
-
-
 def is_math_subject(subject_id: str = "", subject_name: str = "") -> bool:
     """تشخیصِ اینکه آیا درس از خانوادهٔ ریاضیات و هندسهٔ صوری است یا علوم تجربی."""
     sid = str(subject_id or "").strip().lower()
@@ -630,6 +650,18 @@ _MATH_BOOKLET_PROMPT = r"""
 • یک موقعیتِ واقعی/فضایی توصیف کنید (زاویهٔ دیدِ دوربین، بازتابِ نور، یافتنِ مرکزِ دایره بدونِ پرگار، کوتاه‌ترین مسیر، سایه، افقِ دید) و بخواهید با مدلِ هندسی/جبری توضیح دهد.
 • فیلدِ "forbidden_words" در ریاضی فقط واژه‌های فرمولی است: ["فرمول", "رابطه جبری", "محاسبه عددی", "نام قضیه"]. هرگز اجزای اولیهٔ هندسی (وتر، کمان، قطر، زاویه، دایره، راس، ضلع، خط، نقطه) را ممنوع نکنید — بدونِ آن‌ها توصیفِ هندسی ممکن نیست.
 
+── قانون تولید شکل (FIGURE_GENERATION_LAW) ──
+- مقدار پیش‌فرض `figure_svg` باید دقیقاً null باشد. تولید شکل در بیش از ۸۵٪ سوالات غیرمجاز است.
+- شکل SVG فقط و فقط در صورتی مجاز است که صورت سوال ماهیتاً «تصویری/نموداری» باشد و حل آن بدون دیدن شکل ۱۰۰٪ ناممکن باشد.
+- مصادیق مجاز:
+  ۱. سوالات تحلیلی نمودار تابع در حسابان/فیزیک (خواندن اکسترمم، تقعر یا حرکت از روی نمودار f یا v-t).
+  ۲. شکل‌های هندسی مرکب با چند خط متقاطع، زوایا یا دوایر مماس که روابطشان در متن قابل بیان نیست.
+- مصادیق اکیداً ممنوع:
+  ۱. تولید شکل‌های تزئینی یا نمادین (مثل کشیدن یک مثلث ساده وقتی ابعاد در متن سوال آمده).
+  ۲. سوالات جبری، فرمولی، استدلالی و تعاریف.
+- کدهای SVG مجاز: کد معتبر، تمیز، دارای viewBox استاندارد (حداکثر 400x300)، با خطوط و فونت‌های واضح و بدون جاوااسکریپت. فقط تگ‌های svg/rect/circle/line/polyline/text.
+- اگر در مجاز بودنِ شکل کوچک‌ترین شک داری، دقیقاً `null` برگردانید. هر سؤالِ خروجی **باید** فیلدِ "figure_svg" را داشته باشد (null یا رشتهٔ SVG کامل).
+
 ── قواعدِ قطعیِ خروجی ──
 ۷. فقط JSON معتبر؛ هیچ متن، Markdown یا ``` پیش و پس از آن نباشد.
 ۸. دقیقاً ۱۰ سؤال با order پیوستهٔ ۱ تا ۱۰ و نگاشتِ exam_type:
@@ -646,43 +678,53 @@ _MATH_BOOKLET_PROMPT = r"""
   "questions": [
     {"order": 1, "exam_type": "philosophy", "stage_title": "شرط‌های لازم و تفاوت مفاهیم",
      "text": "متنِ سؤالِ ۱...", "difficulty": "medium", "cognitive_type": "conceptual",
+     "figure_svg": null,
      "options": null, "correct_option_index": null, "forbidden_words": [],
      "expected_logic": "...", "mapped_propositions": []},
     {"order": 2, "exam_type": "philosophy", "stage_title": "تمایز مفاهیم دوقلو",
      "text": "متنِ سؤالِ ۲...", "difficulty": "medium", "cognitive_type": "conceptual",
+     "figure_svg": null,
      "options": null, "correct_option_index": null, "forbidden_words": [],
      "expected_logic": "...", "mapped_propositions": []},
     {"order": 3, "exam_type": "mask_mcq", "stage_title": "مسئله استاندارد تحلیلی",
      "text": "متنِ مسئلهٔ تستی...", "difficulty": "medium", "cognitive_type": "computational",
+     "figure_svg": null,
      "options": ["گزینهٔ ۱", "گزینهٔ ۲", "گزینهٔ ۳", "گزینهٔ ۴"], "correct_option_index": 0,
      "forbidden_words": [], "expected_logic": "...", "mapped_propositions": []},
     {"order": 4, "exam_type": "mask_mcq", "stage_title": "مسئله استاندارد تحلیلی",
      "text": "متنِ مسئلهٔ تستی...", "difficulty": "medium", "cognitive_type": "computational",
+     "figure_svg": null,
      "options": ["گزینهٔ ۱", "گزینهٔ ۲", "گزینهٔ ۳", "گزینهٔ ۴"], "correct_option_index": 1,
      "forbidden_words": [], "expected_logic": "...", "mapped_propositions": []},
     {"order": 5, "exam_type": "perturbation", "stage_title": "رفتار پویا و شرایط مرزی",
      "text": "متنِ سؤالِ پویا...", "difficulty": "hard", "cognitive_type": "conceptual",
+     "figure_svg": null,
      "options": null, "correct_option_index": null, "forbidden_words": [],
      "expected_logic": "...", "mapped_propositions": []},
     {"order": 6, "exam_type": "perturbation", "stage_title": "تحلیل حالت‌های حدی",
      "text": "متنِ سؤالِ حدی...", "difficulty": "hard", "cognitive_type": "conceptual",
+     "figure_svg": null,
      "options": null, "correct_option_index": null, "forbidden_words": [],
      "expected_logic": "...", "mapped_propositions": []},
     {"order": 7, "exam_type": "debugging", "stage_title": "شکار مغالطه ریاضی",
      "text": "امیر ادعا می‌کند: «...» — خطای استدلالِ او کجاست؟", "difficulty": "hard", "cognitive_type": "conceptual",
+     "figure_svg": null,
      "options": null, "correct_option_index": null, "forbidden_words": [],
      "expected_logic": "...", "mapped_propositions": []},
     {"order": 8, "exam_type": "debugging", "stage_title": "ارائه مثال نقض",
      "text": "سارا می‌گوید: «...» — با یک دلیل نشان دهید چرا این گزاره غلط است.", "difficulty": "hard", "cognitive_type": "conceptual",
+     "figure_svg": null,
      "options": null, "correct_option_index": null, "forbidden_words": [],
      "expected_logic": "...", "mapped_propositions": []},
     {"order": 9, "exam_type": "feynman_synthesis", "stage_title": "مدل‌سازی فضایی و کاربرد واقعی",
      "text": "متنِ سؤالِ کاربردِ واقعی...", "difficulty": "hard", "cognitive_type": "combined",
+     "figure_svg": null,
      "options": null, "correct_option_index": null,
      "forbidden_words": ["فرمول", "رابطه جبری", "محاسبه عددی", "نام قضیه"],
      "expected_logic": "...", "mapped_propositions": []},
     {"order": 10, "exam_type": "feynman_synthesis", "stage_title": "تجسم شهودی",
      "text": "متنِ سؤالِ تجسم...", "difficulty": "hard", "cognitive_type": "combined",
+     "figure_svg": null,
      "options": null, "correct_option_index": null,
      "forbidden_words": ["فرمول", "رابطه جبری", "محاسبه عددی", "نام قضیه"],
      "expected_logic": "...", "mapped_propositions": []}
@@ -694,6 +736,26 @@ _MATH_BOOKLET_PROMPT = r"""
 <<<MISCONCEPTION>>>{misconception}<<<END>>>
 <<<WRONG_ANSWER>>>{wrong_answer}<<<END>>>
 """.strip()
+
+
+def _calibration_block(concept) -> str:
+    """کالیبراسیونِ ریزمفهوم را به‌صورتِ بلوکِ پرامپت برمی‌گرداند.
+
+    نقاطِ کانونی، ۱۰ گامِ فهم‌سنجی را روی همان تیترِ درس قفل می‌کند و
+    خطوطِ قرمز، اصطلاحاتِ ممنوعهٔ همین مفهوم را در کنارِ قانونِ ۱۴۰۵ می‌نشاند.
+    """
+    focus = [str(x).strip() for x in (getattr(concept, "focus_points", None) or []) if str(x).strip()]
+    guard = [str(x).strip() for x in (getattr(concept, "guardrails", None) or []) if str(x).strip()]
+    if not focus and not guard:
+        return ""
+    lines = ["=== کالیبراسیونِ ریزمفهوم (الزامی) ==="]
+    if focus:
+        lines.append("تمامِ ۱۰ مرحلهٔ این آزمون باید منحصراً حولِ این نقاطِ کانونی بچرخد و از آن‌ها پراکنده نشود:")
+        lines.extend(f"{i}. {point}" for i, point in enumerate(focus, 1))
+    if guard:
+        lines.append("خطوطِ قرمزِ اکیداً ممنوع (در کنارِ قانونِ ۱۴۰۵) — هیچ سؤال یا تحلیلی نباید به این‌ها نزدیک شود:")
+        lines.extend(f"- {term}" for term in guard)
+    return "\n".join(lines)
 
 
 def build_booklet_prompt(
@@ -721,15 +783,22 @@ def build_booklet_prompt(
         if is_math_subject(getattr(concept, "subject", ""), subject_hint)
         else _BOOKLET_PROMPT
     )
-    return fill(
-        template,
-        concept=concept.name,
-        subject=concept.subject,
-        grade=concept.grade,
-        proposition=propositions[0] if propositions else "گزارهٔ هدف",
-        misconception=misconceptions[0] if misconceptions else "بدفهمیِ رایجِ این مفهوم",
-        wrong_answer=wrong_text or "—",
+    calibration = _calibration_block(concept)
+    parts = [CURRICULUM_LAW_1405]
+    if calibration:
+        parts.append(calibration)
+    parts.append(
+        fill(
+            template,
+            concept=concept.name,
+            subject=concept.subject,
+            grade=concept.grade,
+            proposition=propositions[0] if propositions else "گزارهٔ هدف",
+            misconception=misconceptions[0] if misconceptions else "بدفهمیِ رایجِ این مفهوم",
+            wrong_answer=wrong_text or "—",
+        )
     )
+    return "\n\n".join(parts)
 
 
 # ---------------------------------------------------------------------------
@@ -1210,6 +1279,9 @@ def normalize_stage_items(items: Any) -> list[dict[str, Any]]:
             "correct_option_index": None,
             "forbidden_words": _coerce_forbidden(raw.get("forbidden_words")),
             "expected_logic": _stringify(raw.get("expected_logic")),
+            # شکلِ وکتوری — figure_svg نامِ جدیدِ پرامپت است؛ diagram_svg
+            # سازگاریِ عقبرو با خروجیِ مسیرهای قدیمی را نگه می‌دارد.
+            "figure_svg": (raw.get("figure_svg") or raw.get("diagram_svg")) or None,
             "mapped_propositions": [
                 p for p in (raw.get("mapped_propositions") or []) if isinstance(p, str) and p.strip()
             ],
@@ -1385,7 +1457,7 @@ def items_to_questions(concept, items: list[dict[str, Any]], model_name: str, co
     for item in items:
         exam_type = item["exam_type"]
         text = item["text"]
-        diagram_svg = _sanitize_diagram_svg(item.get("diagram_svg"))
+        diagram_svg = _sanitize_diagram_svg(item.get("figure_svg") or item.get("diagram_svg"))
         mapped = item.get("mapped_propositions") or [fallback_prop]
 
         rubric = {

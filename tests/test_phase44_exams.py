@@ -67,8 +67,8 @@ def env(monkeypatch):
     TestingSession = sessionmaker(bind=engine, autocommit=False, autoflush=False)
 
     db = TestingSession()
-    teacher = User(username="t1", password_hash="x", role="teacher", full_name="معلم یک")
-    other_teacher = User(username="t2", password_hash="x", role="teacher", full_name="معلم دو")
+    teacher = User(username="t1", password_hash="x", role="teacher", full_name="معلم یک", subject="geometry")
+    other_teacher = User(username="t2", password_hash="x", role="teacher", full_name="معلم دو", subject="biology")
     s1 = User(username="s1", password_hash="x", role="student", grade=11, full_name="سارا")
     s2 = User(username="s2", password_hash="x", role="student", grade=11, full_name="امیر")
     s3 = User(username="s3", password_hash="x", role="student", grade=11, full_name="رضا")
@@ -248,3 +248,222 @@ def test_submissions_view_for_teacher(env):
     subs = c.get(f"/api/teacher/exams/{exam['id']}/submissions", headers=h("teacher")).json()
     assert subs["count"] == 1
     assert subs["submissions"][0]["score"] == 100.0
+
+
+def test_student_sees_exams_of_other_grades_and_submission_status(env):
+    """آزمونی که پایه‌اش با دانش‌آموز یکی نیست هم باید دیده شود، نه بی‌صدا حذف."""
+    c, h = env["client"], env["headers"]
+    exam = _create_exam(c, h("teacher"))  # grade 11 در seed
+
+    # دانش‌آموز پایهٔ ۱۰ (بدونِ آزمون متناظر) باید همان آزمون را ببیند
+    db = env["TestingSession"]()
+    student = db.query(User).filter(User.id == env["ids"]["s3"]).first()
+    student.grade = 10
+    db.commit()
+    db.close()
+
+    listing = c.get("/api/exams", headers=h("s3")).json()
+    assert listing["count"] == 1
+    row = listing["exams"][0]
+    assert row["grade_match"] is False
+    assert row["status"] == "pending"
+    assert row["my_submission"] is None
+
+    # پس از شرکت، همان آزمون با وضعیت و نمره می‌آید (نه اینکه پنهان شود)
+    c.post(f"/api/exams/{exam['id']}/submit", json={"answers": {"q1": 1, "q2": 0}}, headers=h("s3"))
+    after = c.get("/api/exams", headers=h("s3")).json()["exams"][0]
+    assert after["status"] == "submitted"
+    assert after["my_submission"]["score"] == 100.0
+
+    # دانش‌آموزِ دیگر همان آزمون را «شرکت‌نکرده» می‌بیند
+    other = c.get("/api/exams", headers=h("s1")).json()["exams"][0]
+    assert other["status"] == "pending" and other["grade_match"] is True
+
+
+def test_student_without_grade_still_gets_exams(env):
+    c, h = env["client"], env["headers"]
+    _create_exam(c, h("teacher"))
+    db = env["TestingSession"]()
+    student = db.query(User).filter(User.id == env["ids"]["s1"]).first()
+    student.grade = None
+    db.commit()
+    db.close()
+    listing = c.get("/api/exams", headers=h("s1")).json()
+    assert listing["count"] == 1
+    assert listing["exams"][0]["status"] == "pending"
+
+
+# ─────────────── فاز ۴۸: تعداد سؤالِ آزاد + قفلِ درسِ تخصصی ───────────────
+
+def _questions(count: int) -> list[dict]:
+    """n سؤالِ معتبر با شناسهٔ یکتا می‌سازد (برای آزمونِ ۱۰ سؤالی)."""
+    base = _draft_questions()
+    out: list[dict] = []
+    for index in range(count):
+        question = dict(base[index % len(base)])
+        question["id"] = f"q{index + 1}"
+        out.append(question)
+    return out
+
+
+def test_teacher_creates_exam_with_custom_question_count(env):
+    """تعداد سؤال به ۵ محدود نیست؛ معلم ۱۰ سؤال دلخواه می‌سازد."""
+    c, h = env["client"], env["headers"]
+    payload = {
+        "title": "آزمون تستی ۱۰ سؤالی دایره",
+        "subject": "geometry",
+        "grade": 11,
+        "duration_minutes": 25,
+        "questions": _questions(10),
+    }
+    r = c.post("/api/teacher/exams", json=payload, headers=h("teacher"))
+    assert r.status_code == 201, r.text
+    assert r.json()["question_count"] == 10
+
+
+def test_ai_draft_generates_requested_question_count(env, monkeypatch):
+    """تولیدِ AI باید دقیقاً همان تعدادِ درخواستی (اینجا ۱۰) را برگرداند."""
+    raw = {
+        "questions": [
+            {"text": f"سؤالِ شمارهٔ {i}", "options": ["۱", "۲", "۳", "۴"], "correct_option_index": 0}
+            for i in range(1, 11)
+        ]
+    }
+
+    class _Resp:
+        text = json.dumps(raw, ensure_ascii=False)
+        model_name = "fake"
+        total_cost_usd = 0.0
+
+    class _Router:
+        async def generate(self, *a, **k):
+            return _Resp()
+
+    monkeypatch.setattr(rx, "get_router", lambda: _Router())
+    r = env["client"].post(
+        "/api/teacher/exams/generate-ai-draft",
+        json={
+            "subject": "geometry",
+            "grade": 11,
+            "topic_id": "circle",
+            "topic_title": "دایره و زوایا",
+            "question_count": 10,
+        },
+        headers=env["headers"]("teacher"),
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["question_count"] == 10
+
+
+def test_teacher_cannot_create_exam_for_unauthorized_subject(env):
+    """دبیر هندسه نمی‌تواند آزمون زیست بسازد."""
+    c, h = env["client"], env["headers"]
+    payload = {
+        "title": "آزمون زیست — غیرمجاز",
+        "subject": "biology",
+        "grade": 11,
+        "duration_minutes": 20,
+        "questions": _draft_questions(),
+    }
+    r = c.post("/api/teacher/exams", json=payload, headers=h("teacher"))
+    assert r.status_code == 403, r.text
+    assert "درس تخصصی" in r.json()["detail"]
+
+
+def test_teacher_cannot_generate_ai_draft_for_unauthorized_subject(env):
+    c, h = env["client"], env["headers"]
+    r = c.post(
+        "/api/teacher/exams/generate-ai-draft",
+        json={
+            "subject": "biology",
+            "grade": 11,
+            "topic_id": "cell",
+            "topic_title": "ساختار سلول",
+            "question_count": 10,
+        },
+        headers=h("teacher"),
+    )
+    assert r.status_code == 403, r.text
+    assert "درس تخصصی" in r.json()["detail"]
+
+
+# ─────────────── فاز ۴۹: آرشیوِ آزمون‌های آفلاینِ دبیر ───────────────
+
+def test_offline_archive_save_update_fetch_delete(env):
+    """چرخهٔ کاملِ تاریخچه: ذخیرهٔ خودکار، آپدیت، بازخوانی و حذف."""
+    c, h = env["client"], env["headers"]
+    payload = {
+        "title": "",
+        "grade": "comprehensive",
+        "subject": "ریاضی، هندسه",
+        "duration_minutes": 75,
+        "questions": _draft_questions(),
+    }
+    # عنوانِ خالی باید fallback بگیرد و پایهٔ «جامع» به‌صورت رشته ذخیره شود
+    r = c.post("/api/teacher/offline-exams/save", json=payload, headers=h("teacher"))
+    assert r.status_code == 200, r.text
+    saved = r.json()["exam"]
+    assert saved["id"]
+    assert saved["title"]
+    assert saved["grade"] == "comprehensive"
+    assert saved["total_questions"] == 2
+
+    # آپدیتِ همان رکورد با id موجود — رکورد تازه ساخته نشود
+    payload["id"] = saved["id"]
+    payload["title"] = "آزمون ویرایش‌شده"
+    payload["questions"] = _questions(5)
+    r2 = c.post("/api/teacher/offline-exams/save", json=payload, headers=h("teacher"))
+    assert r2.status_code == 200, r.text
+    updated = r2.json()["exam"]
+    assert updated["id"] == saved["id"]
+    assert updated["title"] == "آزمون ویرایش‌شده"
+    assert updated["total_questions"] == 5
+
+    listing = c.get("/api/teacher/offline-exams", headers=h("teacher")).json()
+    assert listing["count"] == 1
+    row = listing["exams"][0]
+    assert row["title"] == "آزمون ویرایش‌شده"
+    assert "questions" not in row  # فهرست، متادیتاست
+
+    full = c.get(f"/api/teacher/offline-exams/{saved['id']}", headers=h("teacher")).json()
+    assert len(full["questions"]) == 5
+    assert full["questions"][0]["options"] == ["۴۵", "۹۰", "۱۸۰", "۳۶۰"]
+
+    # حذف و اطمینان از نبودِ رکورد
+    assert c.delete(f"/api/teacher/offline-exams/{saved['id']}", headers=h("teacher")).status_code == 200
+    assert c.get(f"/api/teacher/offline-exams/{saved['id']}", headers=h("teacher")).status_code == 404
+    assert c.get("/api/teacher/offline-exams", headers=h("teacher")).json()["count"] == 0
+
+
+def test_offline_archive_isolated_per_teacher(env):
+    """دبیر نمی‌تواند آزمونِ آرشیوشدهٔ دبیر دیگر را ببیند یا حذف کند."""
+    c, h = env["client"], env["headers"]
+    r = c.post(
+        "/api/teacher/offline-exams/save",
+        json={"title": "آزمون من", "grade": "11", "subject": "هندسه", "questions": _draft_questions()},
+        headers=h("teacher"),
+    )
+    assert r.status_code == 200, r.text
+    exam_id = r.json()["exam"]["id"]
+
+    assert c.get(f"/api/teacher/offline-exams/{exam_id}", headers=h("other_teacher")).status_code == 403
+    assert c.get("/api/teacher/offline-exams", headers=h("other_teacher")).json()["count"] == 0
+    assert c.delete(f"/api/teacher/offline-exams/{exam_id}", headers=h("other_teacher")).status_code == 403
+    # مالک هنوز رکوردش هست
+    assert c.get(f"/api/teacher/offline-exams/{exam_id}", headers=h("teacher")).status_code == 200
+
+
+def test_offline_archive_rejects_empty_questions(env):
+    c, h = env["client"], env["headers"]
+    r = c.post(
+        "/api/teacher/offline-exams/save",
+        json={"title": "خالی", "grade": "10", "subject": "ریاضی", "questions": []},
+        headers=h("teacher"),
+    )
+    assert r.status_code == 400, r.text
+
+
+def test_offline_archive_requires_auth(env):
+    c = env["client"]
+    assert c.get("/api/teacher/offline-exams").status_code in (401, 403)
+

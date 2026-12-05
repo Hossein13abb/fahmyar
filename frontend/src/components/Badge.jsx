@@ -78,5 +78,3 @@ export default function Badge({ status, className = '' }) {
     </span>
   )
 }
-
-export const statusFadeLabel = (status) => (STATUS[status]?.label ?? status)

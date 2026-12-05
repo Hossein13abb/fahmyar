@@ -154,12 +154,3 @@ def clear_cache() -> None:
             _cache_path().unlink(missing_ok=True)
         except OSError:
             pass
-
-
-def cache_stats() -> dict[str, Any]:
-    _load_disk()
-    return {
-        "enabled": cache_enabled(),
-        "entries": len(_memory),
-        "path": str(_cache_path()),
-    }

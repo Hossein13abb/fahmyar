@@ -307,7 +307,7 @@ def test_safe_parse_json_latex_backslashes():
     assert extract_json_array(raw) == parsed
 
 
-def test_exam_preview_multi_model_retry_fallback(seeded):
+def test_exam_preview_retries_on_the_pinned_model(seeded):
     from main import app
     from ai.model_abstraction import AIResponse, get_router
 
@@ -346,7 +346,9 @@ def test_exam_preview_multi_model_retry_fallback(seeded):
         body = res.json()
         assert len(body["questions"]) == 1
         assert len(attempts) == 2
-        assert attempts[1] == "qwen/qwen-2.5-coder-32b-instruct:free"
+        # هر دو تلاش بدونِ override می‌روند تا روتر پینِ تسک (google/gemini-3.8-flash)
+        # را عیناً اعمال کند؛ هیچ مدلِ رایگانی جایگزین نمی‌شود.
+        assert attempts[0] is None and attempts[1] is None
     finally:
         router.generate = orig_gen
 

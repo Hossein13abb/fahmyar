@@ -285,6 +285,12 @@ def test_progress_bar_never_contradicts_the_badge(s1, s2):
     )[3]
     score = dim["score_pct"]
     level = dim["mastery_level"]
+    if s1 == s2 == "INSUFFICIENT_EVIDENCE":
+        # فاز ۴۹: شواهدِ ناکافی یعنی «سنجیده نشد»؛ نوارِ ساختگیِ ۰٪ رندر نمی‌شود،
+        # پس تناقضی بینِ نوار و برچسب در کار نیست.
+        assert score is None
+        assert dim["has_evidence"] is False
+        return
     assert score is not None
     if score >= 90:
         assert level == "mastered", f"score={score} but level={level}"

@@ -341,7 +341,7 @@ function GapStation({ gap, index, onTeach, busy }) {
             type="button"
             onClick={() => onTeach?.(gap)}
             disabled={busy}
-            className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-4 py-2 text-[11px] font-black text-white shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:bg-indigo-600 hover:shadow-md active:translate-y-0 disabled:opacity-60"
+            className="no-print inline-flex items-center gap-2 rounded-xl bg-slate-900 px-4 py-2 text-[11px] font-black text-white shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:bg-indigo-600 hover:shadow-md active:translate-y-0 disabled:opacity-60"
           >
             <Sparkles className={`h-3.5 w-3.5 text-amber-300 ${busy ? 'animate-spin' : ''}`} />
             <span>{busy ? 'معلم دارد آماده می‌کند…' : 'رفع سریع این گره با معلم هوشمند'}</span>

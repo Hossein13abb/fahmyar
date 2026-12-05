@@ -19,16 +19,14 @@ from curriculum_bridge import subject_display_name
 from models.concept import Concept, ConceptDependency
 from models.question import AssessmentSession, EvidenceStatus, STATUS_FA
 from ai.brand_terms import PUBLIC_STAGE_TITLES, scrub_deep
-from ai.cross_check import normalize_suggestions
+from ai.cross_check import TIER_SUBTITLES, TIER_TITLES, normalize_suggestions
 from reports.dimensions import build_stage_dimensions, DIMENSION_STATUS_FA
 from reports.fa_map import (
-    root_cause_text,
     normalize_dimension,
     normalize_exam_type,
     fa_text,
     dimension_fallback,
     feedback_fallback,
-    suggestion_fallback,
 )
 
 def _model_name(meta: dict[str, Any], ai_usage: dict[str, Any]) -> str:
@@ -54,13 +52,6 @@ def _model_name(meta: dict[str, Any], ai_usage: dict[str, Any]) -> str:
     except Exception:  # noqa: BLE001
         return "نامشخص"
 
-
-def _strip_hedges_local(text: str) -> str:
-    """تردیدهای لفظیِ رایج را از متنِ ریشه پاک می‌کند (بدون تغییر محتوای آموزشی)."""
-    s = text
-    for hedge in ("به نظر می‌رسد که ", "به نظر می‌رسد ", "احتمالاً ", "ممکن است "):
-        s = s.replace(hedge, "")
-    return s.strip()
 
 
 
@@ -604,6 +595,65 @@ def _fallback_gaps(
     return out
 
 
+def _report_identity(
+    db: Session, session: AssessmentSession, concept: Concept | None
+) -> dict[str, Any]:
+    """هویتِ آموزشیِ دانش‌آموز برای سربرگِ رسمیِ کارنامه (فاز ۵۱).
+
+    چاپِ کارنامه پیش از این «بی‌صاحب» بود: نامِ دانش‌آموز، پایه، رشته، مدرسه
+    و کدِ رهگیری در پیلود نبودند. اگر فرانت این‌ها را از نشستِ کاربر حدس
+    می‌زد، در نمای معلم هویتِ خودِ معلم چاپ می‌شد. منبعِ درست، پروندهٔ
+    دانش‌آموزِ صاحبِ همین جلسهٔ آزمون است.
+    """
+    from models.school import Classroom, School
+    from models.user import User
+
+    # در آزمون‌های واحد (db=None) فقط کدِ رهگیری و تاریخ در دسترس است؛
+    # نبودِ پایگاه‌داده نباید ساختِ کارنامه را بشکند.
+    student = (
+        db.query(User).filter(User.id == session.student_id).first()
+        if db is not None
+        else None
+    )
+    school = (
+        db.query(School).filter(School.id == student.school_id).first()
+        if db is not None and student is not None and student.school_id
+        else None
+    )
+    classroom = (
+        db.query(Classroom).filter(Classroom.id == student.classroom_id).first()
+        if db is not None and student is not None and student.classroom_id
+        else None
+    )
+    grade_fa = {10: "دهم", 11: "یازدهم", 12: "دوازدهم"}
+    major_fa = {
+        "math": "ریاضی و فیزیک",
+        "experimental": "علوم تجربی",
+        "empirical": "علوم تجربی",
+        "general": "علوم عمومی",
+    }
+    grade_num = student.grade if student is not None and student.grade else None
+    if grade_num is None and classroom is not None:
+        grade_num = classroom.grade
+    major_key = (
+        classroom.major
+        if classroom is not None and classroom.major
+        else (student.major if student is not None else None)
+    )
+    evaluated_on = getattr(session, "started_at", None) or datetime.utcnow()
+    return {
+        "student_name": ((student.full_name or student.username) if student else ""),
+        "student_grade": grade_fa.get(int(grade_num), "") if grade_num else "",
+        "student_major": major_fa.get(str(major_key or ""), ""),
+        "school_name": (school.name if school else "") or "",
+        "classroom_name": (classroom.name if classroom else "") or "",
+        "concept_subject": subject_display_name(concept.subject) if concept and concept.subject else "",
+        "subject_and_topic": _subject_grade_label(concept) if concept else "",
+        "tracking_code": f"FHM-1405-{int(session.id or 0):06d}",
+        "evaluated_on": evaluated_on.date().isoformat(),
+    }
+
+
 def build_exam_report(db: Session, session: AssessmentSession) -> dict[str, Any]:
     concept = db.query(Concept).filter(Concept.id == session.concept_id).first() if session.concept_id else None
     concept_name = concept.name if concept else "نامشخص"
@@ -629,6 +679,8 @@ def build_exam_report(db: Session, session: AssessmentSession) -> dict[str, Any]
             # متنِ گزینه‌ها لازم است تا کارنامه بتواند «گزینهٔ ۲: ۳ آمپر» را
             # نشان دهد. خودِ correct_option_index هرگز به فرانت نمی‌رود.
             "options": _coerce_options_for_report(entry.get("options")),
+            # شکلِ وکتوری — سشن‌های قدیمی این کلید را ندارند (None، بدونِ خطا).
+            "figure_svg": entry.get("diagram_svg"),
             "reasoning": fa_text(record.get("reasoning", ""), feedback_fallback(record.get("status", ""))),
             "qualitative_feedback": fa_text(
                 record.get("qualitative_feedback") or record.get("reasoning") or "",
@@ -684,6 +736,48 @@ def build_exam_report(db: Session, session: AssessmentSession) -> dict[str, Any]
     ai_usage = meta.get("ai_usage") if isinstance(meta.get("ai_usage"), dict) else {}
     clarification_data = meta.get("clarification_data") if needs_clarification else None
 
+    # ── امتیاز و سطحِ هم‌راستا با درصد (فاز ۴۹) ──
+    # کارنامه‌های قدیمی این فیلدها را در meta ندارند؛ از شواهدِ همان آزمون
+    # بازسازی می‌شوند تا بنرِ بالای کارنامه هرگز با درصد ناسازگار نباشد.
+    _POINTS = {
+        "CORRECT": 1.0,
+        "HALF_CORRECT": 0.5,
+        "WRONG": 0.0,
+        "INSUFFICIENT_EVIDENCE": 0.0,
+    }
+    total_questions = meta.get("total_questions") or len(per_question)
+    earned_points = meta.get("earned_points")
+    if earned_points is None:
+        earned_points = sum(
+            _POINTS.get(str(q.get("status") or "").upper().strip(), 0.0)
+            for q in per_question
+        )
+    score_percent = meta.get("score_percent")
+    if score_percent is None:
+        score_percent = (
+            round((earned_points / total_questions) * 100, 1)
+            if total_questions
+            else 0.0
+        )
+    tier = meta.get("tier")
+    if not tier:
+        if score_percent >= 75:
+            tier = "emerald"
+        elif score_percent >= 50:
+            tier = "indigo"
+        elif score_percent >= 30:
+            tier = "amber"
+        else:
+            tier = "rose"
+        wrong_count = sum(
+            1 for q in per_question
+            if str(q.get("status") or "").upper().strip() == "WRONG"
+        )
+        if wrong_count == 0 and tier == "rose":
+            tier = "amber"
+    tier_title = meta.get("tier_title") or TIER_TITLES.get(tier, "")
+    tier_subtitle = meta.get("tier_subtitle") or TIER_SUBTITLES.get(tier, "")
+
     if not dimensions:
         # گزارش بدون تحلیلِ آزادِ مدل: پنج بُعدِ استاندارد جای خالی را پر می‌کنند.
         # وضعیت‌ها با کلیدِ *انگلیسیِ* شناخته‌شده داده می‌شوند تا نرمال‌سازِ
@@ -731,6 +825,8 @@ def build_exam_report(db: Session, session: AssessmentSession) -> dict[str, Any]
         "student_id": session.student_id,
         "concept_id": session.concept_id,
         "concept_name": concept_name,
+        # فاز ۵۱ — هویتِ رسمیِ کارنامهٔ چاپی (دانش‌آموز، مدرسه، کدِ رهگیری)
+        "identity": _report_identity(db, session, concept),
         "status": session.status,
         "questions_answered": len(session.evidence_log or []),
         "dimensions": dimensions,
@@ -774,15 +870,21 @@ def build_exam_report(db: Session, session: AssessmentSession) -> dict[str, Any]
         # نامِ دقیقِ مدلِ ارزیاب (بندِ ۳) — برای بجِ بالای کارنامه
         "model_name": _model_name(meta, ai_usage),
         "mastery_status": mastery_status,
+        "tier": tier,
+        "tier_title": tier_title,
+        "tier_subtitle": tier_subtitle,
+        "score_percent": score_percent,
+        "earned_points": round(float(earned_points), 2),
+        "total_questions": total_questions,
         "persona_title": persona_title,
         "executive_summary": executive_summary,
         "cross_check_findings": cross_check_findings,
         "needs_clarification": needs_clarification,
         "clarification_data": clarification_data,
         "mastery_note": meta.get("mastery_note"),
-        "exam_score_note": "توجه: نمرهٔ آزمون — نه سنجش فهم. این کارنامه نمره/رتبه/درصد ندارد و فقط شواهدِ کیفی را ثبت می‌کند.",
+        "exam_score_note": "توجه: درصدِ این کارنامه یک شاخصِ تشخیصی برای پیگیریِ رشد است، نه نمرهٔ رسمی؛ درست ۱، نیمه‌درست ۰٫۵ و بقیه ۰ امتیاز دارد.",
         "generated_at": datetime.utcnow().isoformat(),
-        # عمداً: هیچ نمره/رتبه/درصد/مقایسه‌ای در گزارش وجود ندارد
+        # درصد عمداً «تشخیصی» است، نه نمرهٔ رسمی یا رتبه؛ هیچ مقایسه‌ای با دیگران وجود ندارد.
     }
     # ── دروازهٔ زبانِ عمومی (فاز ۱۷) ──
     # این تابع از ``cognitive_report`` ذخیره‌شده در DB می‌خواند، پس گزارش‌های

@@ -61,6 +61,7 @@ _SYSTEM = r"""شما یک طراح سؤال تشخیصیِ خبره برای س�
   "question_type": "phenomenon_explain | compare_explanations | predict | categorize | error_identify | novel_application",
   "difficulty": "easy | medium | hard",
   "cognitive_type": "recall | conceptual | computational | combined",
+  "figure_svg": null,
   "rubric": {
     "correct_reasoning": "استدلال درست چیست (برای مصحح/تحلیل‌گر، نه برای دانش‌آموز)",
     "misconception_indicators": {"نشانهٔ بدفهمی به‌صورت نقل‌قول یا رفتار": "چرا این نشانهٔ آن بدفهمی است"},
@@ -92,12 +93,43 @@ BANNED NEZAM-GHADIM TOPICS (STRICTLY FORBIDDEN):
 
 Only include topics explicitly present in current 10th, 11th, and 12th grade Iranian textbooks.
 Do NOT use these concepts under any circumstances.
-SVGs are OPTIONAL. Set `diagram_svg` to `null` if the question can be solved without a picture (e.g., standard algebra, matrices). NEVER attempt to draw precise intersecting coordinates (like a line tangent to a circle) because your coordinate math will be wrong. Only draw simple block diagrams, circuits, or abstract isolated shapes. If you are unsure about the visual alignment, return `null`.
+قانون تولید شکل (FIGURE_GENERATION_LAW):
+- مقدار پیش‌فرض `figure_svg` باید دقیقاً null باشد. تولید شکل در بیش از ۸۵٪ سوالات غیرمجاز است.
+- شکل SVG فقط و فقط در صورتی مجاز است که صورت سوال ماهیتاً «تصویری/نموداری» باشد و حل آن بدون دیدن شکل ۱۰۰٪ ناممکن باشد.
+- مصادیق مجاز:
+  ۱. سوالات تحلیلی نمودار تابع در حسابان/فیزیک (خواندن اکسترمم، تقعر یا حرکت از روی نمودار f یا v-t).
+  ۲. شکل‌های هندسی مرکب با چند خط متقاطع، زوایا یا دوایر مماس که روابطشان در متن قابل بیان نیست.
+- مصادیق اکیداً ممنوع:
+  ۱. تولید شکل‌های تزئینی یا نمادین (مثل کشیدن یک مثلث ساده وقتی ابعاد در متن سوال آمده).
+  ۲. سوالات جبری، فرمولی، استدلالی و تعاریف.
+- کدهای SVG مجاز: کد معتبر، تمیز، دارای viewBox استاندارد (حداکثر 400x300)، با خطوط و فونت‌های واضح و بدون جاوااسکریپت.
+- اگر در مجاز بودنِ شکل کوچک‌ترین شک داری، دقیقاً `null` برگردان.
 STRICT DIFFICULTY CALIBRATION:
 - آسان (Easy): Any question requiring direct substitution into a known formula (e.g., dot product for angle between vectors, single-step vector math). NEVER label a plug-and-chug question as Hard.
 - متوسط (Medium): Questions requiring 2 steps or basic concept connection.
 - سخت (Hard): Questions requiring deep multi-step synthesis or hidden traps.
 """
+
+
+def _calibration_block(concept: Concept) -> str:
+    """کالیبراسیونِ ریزمفهوم — نقاطِ کانونی و خطوطِ قرمزِ همین مفهوم.
+
+    این بلوک سؤالِ JIT را روی تیترِ دقیقِ درس قفل می‌کند و اصطلاحاتِ
+    ممنوعه را در کنارِ قانونِ ۱۴۰۵ قرار می‌دهد. برای مفاهیمِ بدونِ
+    کالیبراسیون، رشتهٔ خالی برمی‌گردد تا رفتارِ قبلی حفظ شود.
+    """
+    focus = [str(x).strip() for x in (getattr(concept, "focus_points", None) or []) if str(x).strip()]
+    guard = [str(x).strip() for x in (getattr(concept, "guardrails", None) or []) if str(x).strip()]
+    if not focus and not guard:
+        return ""
+    lines = ["=== کالیبراسیونِ ریزمفهوم (الزامی) ==="]
+    if focus:
+        lines.append("این سؤال باید منحصراً یکی از این نقاطِ کانونی را بسنجد و از آن‌ها پراکنده نشود:")
+        lines.extend(f"{i}. {point}" for i, point in enumerate(focus, 1))
+    if guard:
+        lines.append("خطوطِ قرمزِ اکیداً ممنوع (در کنارِ قانونِ ۱۴۰۵) — هیچ بخشی از سؤال نباید به این‌ها نزدیک شود:")
+        lines.extend(f"- {term}" for term in guard)
+    return "\n".join(lines)
 
 
 def _build_prompt(
@@ -115,12 +147,14 @@ def _build_prompt(
         if cross_subject
         else "سؤال می‌تواند درون‌درسی باشد."
     )
-    misconception_block = target_misconception or "(بدون بدفهمیِ هدف — فقط گزارهٔ مورد نظر)"
+    misconception_block = target_misconception or "(بدفهمیِ هدف — فقط گزارهٔ مورد نظر)"
+    calibration = _calibration_block(concept)
+    calibration_section = f"\n{calibration}\n" if calibration else ""
     return f"""{_SYSTEM}
 
 === مفهوم ===
 <<<CONCEPT>>>{concept.name} ({concept.subject} — پایهٔ {concept.grade})<<<END>>>
-
+{calibration_section}
 === گزارهٔ هدف (دانش‌آموز نباید این را ببیند) ===
 <<<PROPOSITION>>>{target_proposition}<<<END>>>
 
@@ -197,16 +231,6 @@ def _svg_float(tag: str, name: str, default: float = 0.0) -> float:
         return float(_svg_attr(tag, name, str(default)) or default)
     except (TypeError, ValueError):
         return default
-
-
-def _dist_point_seg(px: float, py: float, x1: float, y1: float, x2: float, y2: float) -> float:
-    dx, dy = x2 - x1, y2 - y1
-    if dx == 0 and dy == 0:
-        return ((px - x1) ** 2 + (py - y1) ** 2) ** 0.5
-    t = ((px - x1) * dx + (py - y1) * dy) / (dx * dx + dy * dy)
-    t = max(0.0, min(1.0, t))
-    cx, cy = x1 + t * dx, y1 + t * dy
-    return ((px - cx) ** 2 + (py - cy) ** 2) ** 0.5
 
 
 def _dist_bbox_seg(x0: float, y0: float, x1: float, y1: float, ax: float, ay: float, bx: float, by: float) -> float:
@@ -346,31 +370,6 @@ _FALLBACK_SVG = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300" 
                  '<text x="286" y="268" font-size="12" text-anchor="middle">C</text></svg>')
 
 
-_FIG_REF_PATTERNS = [
-    ("در نمودار زیر", "در این نمودار"),
-    ("به نمودار زیر", "به این نمودار"),
-    ("در شکل زیر", "در یک شکل مفروض"),
-    ("به شکل زیر", "به یک شکل مفروض"),
-    ("در مدار زیر", "در یک مدار"),
-    ("به مدار زیر", "به یک مدار"),
-    ("با توجه به نمودار زیر", "با توجه به این نمودار"),
-    ("با توجه به شکل زیر", "با توجه به یک شکل مفروض"),
-    ("با توجه به مدار زیر", "با توجه به یک مدار"),
-    # عبارت‌های برهنه — بعد از الگوهای بلندتر
-    ("نمودار زیر", "این نمودار"),
-    ("شکل زیر", "یک شکل مفروض"),
-    ("مدار زیر", "یک مدار"),
-]
-
-
-def _replace_missing_figure_refs(text: str) -> str:
-    """اگر سؤالی diagram_svg ندارد، هیچ ارجاعی به «شکل/نمودار/مدار زیر» نباید بماند."""
-    s = text or ""
-    for a, b in _FIG_REF_PATTERNS:
-        s = s.replace(a, b)
-    return s
-
-
 async def generate_test_booklet(concept, wrong_answer: dict | None = None) -> tuple[list["Question"], str, float]:
     """زنجیرهٔ ۵ مرحله‌ایِ فهم‌سنجی را تولید می‌کند.
 
@@ -413,6 +412,12 @@ def _validate_payload(data: dict[str, Any], target_proposition: str) -> dict[str
         "partial_credit_signs": list(rubric.get("partial_credit_signs") or []),
         "non_conceptual_errors": list(rubric.get("non_conceptual_errors") or []),
     }
+    # شکلِ وکتوری — طبق FIGURE_GENERATION_LAW پیش‌فرض null است؛ فقط نسخهٔ
+    # سالم‌شده (بدونِ اسکریپت/تگِ ممنوع) در rubric می‌نشیند تا لایه‌های
+    # پایین‌دست (API و فرانت) بدونِ تغییرِ اسکیما بخوانند.
+    figure_svg = _sanitize_diagram_svg(data.get("figure_svg") or data.get("diagram_svg"))
+    if figure_svg:
+        rubric["diagram_svg"] = figure_svg
     # داده‌های موقعیت را هم در rubric نگه می‌داریم تا تحلیل‌گر ببیند
     if data.get("phenomenon_description"):
         rubric["phenomenon_description"] = str(data["phenomenon_description"])

@@ -32,7 +32,21 @@ class Exam(Base):
     # [{id, text, options: [4], correct_option_index, distractors_misconception: {"1": {...}}}]
     questions = Column(JSON, nullable=False, default=list)
 
+    # بازهٔ زمانیِ انتشار/برگزاری آزمون (UTC، نال‌پذیر = بدون محدودیت زمانی).
+    # ``starts_at``: پیش از آن ورود قفل است؛ ``ends_at``: پس از آن آزمون بسته است.
+    starts_at = Column(DateTime, nullable=True)
+    ends_at = Column(DateTime, nullable=True)
+
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
+
+    def window_state(self, now: datetime | None = None) -> str:
+        """وضعیتِ زمانیِ آزمون: ``upcoming`` | ``open`` | ``closed``."""
+        moment = now or datetime.utcnow()
+        if self.starts_at and moment < self.starts_at:
+            return "upcoming"
+        if self.ends_at and moment > self.ends_at:
+            return "closed"
+        return "open"
 
     def to_teacher_dict(self) -> dict:
         return {
@@ -44,6 +58,9 @@ class Exam(Base):
             "duration_minutes": self.duration_minutes,
             "question_count": len(self.questions or []),
             "questions": self.questions or [],
+            "starts_at": self.starts_at.isoformat() if self.starts_at else None,
+            "ends_at": self.ends_at.isoformat() if self.ends_at else None,
+            "window_state": self.window_state(),
             "created_at": self.created_at.isoformat() if self.created_at else None,
         }
 
@@ -65,6 +82,9 @@ class Exam(Base):
                 for q in (self.questions or [])
                 if isinstance(q, dict)
             ],
+            "starts_at": self.starts_at.isoformat() if self.starts_at else None,
+            "ends_at": self.ends_at.isoformat() if self.ends_at else None,
+            "window_state": self.window_state(),
             "created_at": self.created_at.isoformat() if self.created_at else None,
         }
 
@@ -99,4 +119,55 @@ class ExamSubmission(Base):
             "correct_count": self.correct_count,
             "detected_misconceptions": self.detected_misconceptions or [],
             "submitted_at": self.submitted_at.isoformat() if self.submitted_at else None,
+        }
+
+
+class OfflineExamArchive(Base):
+    """آرشیوِ آزمون‌های آفلاینِ تولیدشدهٔ دبیر (برگهٔ چاپی — بدون تایمر/پنجرهٔ زمانی).
+
+    هر بار که دبیر در «طراح آزمون» پیش‌نمایشی می‌سازد، همین‌جا ذخیره/به‌روز می‌شود
+    تا بعداً از سایدبار بازخوانی، ویرایش (کم/زیاد کردن سؤال) یا چاپ کند.
+    """
+
+    __tablename__ = "offline_exam_archives"
+
+    id = Column(String(36), primary_key=True, default=_new_id)
+    teacher_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    school_id = Column(String(36), nullable=True, index=True)
+
+    title = Column(String(300), nullable=False, default="")
+    # پایه می‌تواند عددی یا «جامع» باشد؛ به همین دلیل رشته‌ای ذخیره می‌شود.
+    grade = Column(String(20), nullable=False, default="")
+    # دبیر ممکن است چند درس را هم‌زمان انتخاب کند؛ با «، » ترکیب می‌شود.
+    subject = Column(String(300), nullable=False, default="")
+
+    # JSON کاملِ سؤالات: متن، گزینه‌ها، کلیدِ پاسخ، دام‌ها و توضیح
+    questions = Column(JSON, nullable=False, default=list)
+    total_questions = Column(Integer, nullable=False, default=0)
+    duration_minutes = Column(Integer, nullable=False, default=30)
+
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
+    updated_at = Column(
+        DateTime,
+        default=datetime.utcnow,
+        onupdate=datetime.utcnow,
+        nullable=False,
+    )
+
+    def to_list_dict(self) -> dict:
+        """خلاصهٔ متادیتا برای فهرست تاریخچه (بدون آرایهٔ سنگین سؤالات)."""
+        return {
+            "id": self.id,
+            "title": self.title or "",
+            "grade": self.grade or "",
+            "subject": self.subject or "",
+            "total_questions": self.total_questions,
+            "duration_minutes": self.duration_minutes,
+            "created_at": self.created_at.isoformat() if self.created_at else None,
+        }
+
+    def to_full_dict(self) -> dict:
+        return {
+            **self.to_list_dict(),
+            "questions": self.questions or [],
         }

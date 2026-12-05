@@ -85,6 +85,11 @@ class AssessmentSession(Base):
     id = Column(Integer, primary_key=True, index=True)
     student_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
 
+    # فاز ۵۳ — مدرسهٔ دانش‌آموز در لحظهٔ شروعِ فهم‌سنجی؛ آمارِ سوپرادمین با
+    # ``coalesce(session.school_id, user.school_id)`` به مدرسه وصل می‌شود تا
+    # نه به کلاس وابسته باشد و نه با جابه‌جاییِ دانش‌آموز بین مدرسه‌ها بشکند.
+    school_id = Column(String(36), ForeignKey("schools.id"), nullable=True, index=True)
+
     trigger_type = Column(String(30), nullable=False)  # topic_selection | wrong_answer
     trigger_detail = Column(Text, nullable=True)  # مفهوم انتخابی یا متن پاسخ غلط
 

@@ -19,6 +19,7 @@ import {
   ArrowLeft,
   BookOpen,
   CheckCircle2,
+  Flag,
   KeyRound,
   Lightbulb,
   MessageCircleQuestion,
@@ -29,6 +30,8 @@ import {
 } from 'lucide-react'
 import client from '../../api/client'
 import MathText from '../MathText'
+import { sanitizeSvg } from '../../utils/svgSanitize'
+import ReportQuestionModal from './ReportQuestionModal'
 
 const faNum = (v) => String(v ?? '').replace(/[0-9]/g, (d) => '۰۱۲۳۴۵۶۷۸۹'[Number(d)])
 
@@ -129,6 +132,7 @@ function RichText({ content, className = '', interactive = true }) {
 export function QuestionCard({ q, index, onOpen }) {
   const tone = toneOf(q?.status)
   const ToneIcon = tone.Icon
+  const [reportOpen, setReportOpen] = useState(false)
   const order = Number(q?.order) || index + 1
   const stage = Number(q?.stage) || Math.min(5, Math.floor((order - 1) / 2) + 1)
   const hasOptions = Array.isArray(q?.options) && q.options.length > 0
@@ -138,6 +142,9 @@ export function QuestionCard({ q, index, onOpen }) {
   const selectedText =
     pickedIdx !== null ? rawText(q?.selected_option_text ?? q?.options?.[pickedIdx]) : ''
   const answer = rawText(q?.response)
+  // شکلِ وکتوریِ سؤال — سشن‌های قدیمی این کلید را ندارند (خروجیِ خالی، بدونِ شکل).
+  // figure_svg نامِ کانونیکالِ جدید است؛ diagram_svg سازگاریِ عقبرو را نگه می‌دارد.
+  const figureSvg = sanitizeSvg(q?.figure_svg || q?.diagram_svg)
 
   return (
     <article className="group relative flex flex-col overflow-hidden rounded-2xl bg-white shadow-panel ring-1 ring-slate-200/70 transition-all duration-300 hover:-translate-y-0.5 hover:shadow-panel-hover">
@@ -162,12 +169,23 @@ export function QuestionCard({ q, index, onOpen }) {
               {STAGE_NAMES[stage - 1] ?? 'سؤال تحلیلی'}
             </span>
           </div>
-          <span
-            className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-1 text-[10px] font-black ${tone.badge}`}
-          >
-            <ToneIcon className="h-3 w-3" strokeWidth={2.5} />
-            {tone.label}
-          </span>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <span
+              className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-1 text-[10px] font-black ${tone.badge}`}
+            >
+              <ToneIcon className="h-3 w-3" strokeWidth={2.5} />
+              {tone.label}
+            </span>
+            <button
+              type="button"
+              onClick={() => setReportOpen(true)}
+              className="no-print inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-2 py-1 text-[9.5px] font-bold text-slate-500 transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700"
+              title="گزارش اشکال این سؤال"
+            >
+              <Flag className="h-3 w-3" />
+              گزارش اشکال
+            </button>
+          </div>
         </header>
 
         {rawText(q?.question_text) && (
@@ -175,6 +193,19 @@ export function QuestionCard({ q, index, onOpen }) {
             content={q.question_text}
             className="math-content mt-3 mb-3 text-justify text-right text-sm font-medium leading-relaxed text-slate-800"
           />
+        )}
+
+        {/* شکلِ وکتوری — کادرِ شیک و وسط‌چین با ارتفاعِ محدود؛ فقط وقتی sanitize پاس شد */}
+        {figureSvg && (
+          <figure className="figure-svg-box mx-auto my-3 w-full max-w-md overflow-hidden rounded-2xl border border-teal-200/70 bg-teal-50/40 p-3 text-center shadow-inner">
+            <div
+              className="mx-auto flex max-h-64 max-w-md items-center justify-center [&>svg]:max-h-64 [&>svg]:w-full"
+              dangerouslySetInnerHTML={{ __html: figureSvg }}
+            />
+            <figcaption className="mt-2 text-center text-[10px] font-bold text-teal-800">
+              شکلِ صورتِ سؤال — با دقت بررسی کنید.
+            </figcaption>
+          </figure>
         )}
 
         {/* پاسخِ تو — با نوارِ کناری، نه فقط یک باکس */}
@@ -217,12 +248,20 @@ export function QuestionCard({ q, index, onOpen }) {
         <button
           type="button"
           onClick={() => onOpen?.(q, order)}
-          className={`mt-auto flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-l px-4 py-2.5 text-xs font-bold text-white shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md active:translate-y-0 ${tone.cta}`}
+          className={`no-print mt-auto flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-l px-4 py-2.5 text-xs font-bold text-white shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md active:translate-y-0 ${tone.cta}`}
         >
           <Lightbulb className="h-4 w-4" />
           می‌خوای این گره رو باز کنیم؟ (آموزش زنده)
         </button>
       </div>
+
+      <ReportQuestionModal
+        open={reportOpen}
+        onClose={() => setReportOpen(false)}
+        questionId={q?.question_id ?? q?.id ?? order}
+        questionContext={rawText(q?.question_text)}
+        order={order}
+      />
     </article>
   )
 }
@@ -363,7 +402,7 @@ export function ContradictionCard({ finding, onTeach, busy = false }) {
           type="button"
           onClick={() => onTeach?.(finding)}
           disabled={busy}
-          className="relative mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-l from-brand-700 to-emerald-600 px-4 py-2.5 text-xs font-black text-white shadow-md transition-all duration-200 hover:-translate-y-0.5 hover:from-brand-800 hover:to-emerald-700 hover:shadow-lg active:translate-y-0 disabled:opacity-60"
+          className="no-print relative mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-l from-brand-700 to-emerald-600 px-4 py-2.5 text-xs font-black text-white shadow-md transition-all duration-200 hover:-translate-y-0.5 hover:from-brand-800 hover:to-emerald-700 hover:shadow-lg active:translate-y-0 disabled:opacity-60"
         >
           <Sparkles className={`h-4 w-4 ${busy ? 'animate-spin' : ''}`} />
           {busy ? 'معلم دارد تحلیل می‌کند...' : 'حل این تناقض با معلم (چرا تناقض داشتم؟)'}

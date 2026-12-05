@@ -2,9 +2,9 @@
 # ─────────────────────────────────────────────────────────────────────────────
 # آزمون دودِ تصویر نهایی — روی کانتینر تازه، بدون هیچ نصب دستی.
 #
-# این اسکریپت همان چیزی را می‌سنجد که در تحویل ادعا شده: Chromium داخل تصویر
-# اجرا می‌شود، باندل فرانت‌اند بارگذاری می‌شود، و Endpoint واقعی یک PDF معتبر
-# برمی‌گرداند. اگر خروجی صفر نبود، تصویر سالم است.
+# برگهٔ امتحانی با چاپِ استانداردِ مرورگر (window.print) ساخته می‌شود؛ سمت سرور
+# فقط بانک سؤال را ثبت می‌کند. این اسکریپت همان چیزی را می‌سنجد که در تحویل
+# ادعا شده: باندل فرانت‌اند بارگذاری می‌شود و اندپوینتِ ثبت سؤال کار می‌کند.
 #
 #   ./deploy/smoke_container.sh [image] [port]
 # ─────────────────────────────────────────────────────────────────────────────
@@ -34,12 +34,11 @@ done
 curl -fsS -m 5 "http://127.0.0.1:$PORT/api/health" >/dev/null
 echo "  ✓ سرویس پاسخ می‌دهد"
 
-echo "── ۲. تأیید سلامت موتور PDF داخل کانتینر ──────────────────────"
+echo "── ۲. تأیید سلامت باندل فرانت‌اند داخل کانتینر ────────────────"
 docker exec "$NAME" python /app/deploy/verify_runtime.py | sed 's/^/  /'
 
-echo "── ۳. تولید PDF از Endpoint واقعی ─────────────────────────────"
+echo "── ۳. ثبت سؤال از اندپوینت واقعی ──────────────────────────────"
 python3 - "$PORT" "$USER_NAME" "$PASSWORD" <<'PY'
-import json
 import sys
 import httpx
 
@@ -68,48 +67,18 @@ with httpx.Client(timeout=180) as client:
         "diagram_svg": None,
     }
     body = {
-        "school_name": "دبیرستان آزمون دود",
-        "title": "آزمون دود استقرار",
-        "questions": [q, {**q, "text": "Which option is correct?"}],
-        "duration_minutes": 30,
-        "difficulty": "متوسط",
         "grade": "12",
         "major": "ریاضی",
-        "subject_label": "ریاضی",
-        "topic": "دود",
+        "questions": [q],
     }
-    r = client.post(f"{base}/api/teacher/generate-exam-pdf", json=body,
+    r = client.post(f"{base}/api/teacher/save-exam-questions", json=body,
                     headers={"Authorization": f"Bearer {token}"})
 
 if r.status_code != 200:
     raise SystemExit(f"خطا {r.status_code}: {r.text[:400]}")
-if not r.headers.get("content-type", "").startswith("application/pdf"):
-    raise SystemExit("content-type اشتباه است")
-if "attachment" not in r.headers.get("content-disposition", ""):
-    raise SystemExit("هدر دانلود نیست")
 
-payload = r.content
-if payload[:5] != b"%PDF-":
-    raise SystemExit("خروجی PDF معتبر نیست")
-
-with open("/tmp/smoke-exam.pdf", "wb") as fh:
-    fh.write(payload)
-print(f"  ✓ HTTP 200 · {len(payload):,} بایت · {r.headers.get('x-exam-total-questions')} سؤال")
-PY
-
-echo "── ۴. بازرسی PDF ──────────────────────────────────────────────"
-# فایل روی میزبان نوشته شد، پس همان‌جا بررسی می‌شود
-python3 - <<'PY' | sed 's/^/  /'
-import pymupdf
-
-doc = pymupdf.open("/tmp/smoke-exam.pdf")
-assert doc.page_count >= 2, "کمتر از دو صفحه"
-imgs = sum(len(p.get_images()) for p in doc)
-for page in doc:
-    w, h = page.rect.width, page.rect.height
-    assert abs(w - 595.28) < 1 and abs(h - 841.89) < 1, f"اندازهٔ صفحه A4 نیست: {w}x{h}"
-print(f"  ✓ {doc.page_count} صفحه A4، {imgs} تصویر")
-doc.close()
+saved = r.json().get("saved")
+print(f"  ✓ HTTP 200 · {saved} سؤال در بانک ثبت شد")
 PY
 
 echo "── نتیجه: تصویر سالم است ──────────────────────────────────────"

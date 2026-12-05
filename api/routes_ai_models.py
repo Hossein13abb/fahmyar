@@ -22,7 +22,6 @@ from ai.model_catalog import (
     MIN_CONTEXT_TOKENS,
     clear_cache,
     fetch_free_models,
-    score_model,
 )
 from ai.model_probe import (
     best_models,

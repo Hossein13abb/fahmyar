@@ -56,6 +56,9 @@ class CurriculumSelectionIn(BaseModel):
     chapterTitle: str = ""
     conceptId: str = ""
     conceptTitle: str = Field(default="", description="عنوانِ دقیقِ مفهوم")
+    # کالیبراسیونِ ریزمفهوم — سؤال‌ساز و تحلیل‌گر را روی همین نقاط متمرکز می‌کند.
+    focusPoints: list[str] = Field(default_factory=list, description="نقاطِ کانونیِ سنجش")
+    guardrails: list[str] = Field(default_factory=list, description="اصطلاحاتِ ممنوعهٔ این مفهوم")
 
 
 class StartSessionRequest(BaseModel):
@@ -142,6 +145,9 @@ def _question_to_exam_dict(q: Question, order: int) -> dict[str, Any]:
         "stage_title": rubric.get("stage_title"),
         "exam_type": rubric.get("exam_type") or q.question_type,
         "diagram_svg": rubric.get("diagram_svg"),
+        # نامِ کانونیکالِ جدیدِ همان شکل (طبق FIGURE_GENERATION_LAW) — هر دو
+        # کلید یک مقدار دارند تا کامپوننت‌های قدیمی و جدید بی‌خطا کار کنند.
+        "figure_svg": rubric.get("diagram_svg"),
     }
     options = rubric.get("options")
     if isinstance(options, list) and options:
@@ -231,7 +237,7 @@ async def start_assessment(
 
     # ── فاز ۲۹: پلِ درختِ برنامهٔ درسی ──
     # اگر دانش‌آموز مفهومی از درخت انتخاب کرده که در بانک نیست، همین‌جا
-    # ساخته/منطبق می‌شود. بدونِ این، درختِ ۲۶۳ مفهومی فقط تزئینی بود.
+    # ساخته/منطبق می‌شود. بدونِ این، درختِ ۴۳۲ مفهومی فقط تزئینی بود.
     concept_id = body.concept_id
     if body.curriculum is not None:
         try:
@@ -338,6 +344,8 @@ async def start_test(
 
     session = AssessmentSession(
         student_id=user.id,
+        # فاز ۵۳ — مدرسهٔ دانش‌آموز در لحظهٔ شروع ثبت می‌شود (آمارِ سوپرادمین).
+        school_id=user.school_id,
         trigger_type=body.trigger_type,
         concept_id=concept.id,
         trigger_detail=(
@@ -492,6 +500,9 @@ def _persist_analysis(
                 # گزینه‌ها برای نمایشِ «پاسخ شما» در کارنامه ذخیره می‌شوند؛
                 # کلیدِ صحیح عمداً این‌جا نیست.
                 "options": ((question.rubric or {}).get("options") if question else None),
+                # شکلِ وکتوریِ سؤال — برای نمایش در کارنامه (سشن‌های قدیمی
+                # این کلید را ندارند و مقدار None می‌گیرند؛ مشکلی پیش نمی‌آید).
+                "diagram_svg": ((question.rubric or {}).get("diagram_svg") if question else None),
                 # response فقط متنِ واقعیِ ثبت‌شدهٔ دانش‌آموز است.
                 # cognitive_verdict / qualitative_feedback / reasoning هرگز
                 # جای آن نمی‌نشیند — این فیلد در کارنامه «پاسخِ تو» نام دارد.
@@ -525,6 +536,11 @@ def _persist_analysis(
         "suggestions": normalize_suggestions(result.get("improvement_suggestions")),
         "mastery_status": result.get("mastery_status"),
         "tier": result.get("tier"),
+        "tier_title": result.get("tier_title"),
+        "tier_subtitle": result.get("tier_subtitle"),
+        "score_percent": result.get("score_percent"),
+        "earned_points": result.get("earned_points"),
+        "total_questions": result.get("total_questions"),
         "archetype_title": result.get("archetype_title"),
         "archetype_subtitle": result.get("archetype_subtitle"),
         "persona_title": result.get("persona_title"),

@@ -275,11 +275,6 @@ def fetch_free_models(
     return list(ranked)
 
 
-def free_model_ids(**kwargs: Any) -> list[str]:
-    """فقط شناسه‌ها — همان چیزی که زنجیرهٔ fallback نیاز دارد."""
-    return [m.id for m in fetch_free_models(**kwargs)]
-
-
 def clear_cache() -> None:
     with _lock:
         _cache.update(ts=0.0, models=[])

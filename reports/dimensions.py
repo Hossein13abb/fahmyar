@@ -146,23 +146,23 @@ def _score_pct(records: list[dict[str, Any]]) -> Optional[int]:
 
     ⚠️ باگِ نسخهٔ اول (فاز ۳۰): بی‌پاسخ را در میانگین نمی‌آورد و از دو سؤال
     (یکی ``CORRECT`` و یکی ``INSUFFICIENT_EVIDENCE``) امتیازِ ۱۰۰ می‌ساخت —
-    در حالی که وضعیتِ تجمیعی ``HALF_CORRECT`` بود. نتیجه: کارتی با نوارِ
-    ۱۰۰٪ و برچسبِ «نیازمند تثبیت»؛ دقیقاً همان ناسازگاریِ داده که نباید
-    اتفاق بیفتد.
+    در حالی که وضعیتِ تجمیعی ``HALF_CORRECT`` بود.
 
-    قاعدهٔ درست: **همان ورودی‌ای که وضعیتِ نهایی را می‌سازد، امتیاز را هم
-    بسازد.** بی‌پاسخ مثلِ نیمه‌درست شمرده می‌شود، چون نبودِ شاهد به معنای
-    تأییدِ آن مهارت نیست.
+    فاز ۴۹: وزن‌ها دقیقاً مثلِ امتیازِ کلِ آزمون است — درست ۱۰۰، نیمه‌درست
+    ۵۰، نادرست و شواهدِ ناکافی ۰. اگر هیچ رکوردِ پاسخ‌داده‌شده‌ای نباشد
+    (همه بی‌پاسخ)، نتیجه ``None`` است تا نوارِ ساختگی رندر نشود.
     """
     values: list[int] = []
+    has_evidence = False
     for record in records or []:
         status = str(record.get("status") or "").upper().strip()
         if status in _STATUS_SCORE:
             values.append(_STATUS_SCORE[status])
+            has_evidence = True
         elif status:
-            # شاهدِ ناکافی — نه صفرِ کامل، نه صدِ کامل.
-            values.append(50)
-    if not values:
+            # شواهدِ ناکافی = صفر؛ نه نیمه‌امتیاز.
+            values.append(0)
+    if not has_evidence:
         return None
     return round(sum(values) / len(values))
 

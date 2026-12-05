@@ -1,6 +1,6 @@
 """احراز هویت ساده با JWT (بدون سرویس خارجی).
 
-POST /api/auth/register — ثبت‌نام (دانش‌آموز/معلم)
+POST /api/auth/register — ثبت‌نام (دانش‌آموز / دبیر / مدیر مدرسه)
 POST /api/auth/login    — دریافت توکن JWT
 """
 from __future__ import annotations
@@ -19,10 +19,14 @@ from sqlalchemy.orm import Session
 
 from config import settings
 from models.database import get_db
-from models.user import User, VALID_MAJORS, VALID_ROLES
+from models.school import School
+from models.user import User, VALID_MAJORS
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 _bearer = HTTPBearer(auto_error=False)
+
+# نقش‌هایی که از مسیرِ عمومیِ ثبت‌نام پذیرفته می‌شوند.
+REGISTERABLE_ROLES = {"student", "teacher", "school_admin"}
 
 
 # ---------- رمز عبور: PBKDF2-HMAC-SHA256 (بدون وابستگی بیرونی) ----------
@@ -73,6 +77,11 @@ def get_current_user(
     user = db.query(User).filter(User.id == user_id).first()
     if user is None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="کاربر یافت نشد.")
+    # فاز سوپرادمین — کاربر/مدرسهٔ جاری برای لاگِ مصرفِ هوش مصنوعی؛ ست‌کردنِ
+    # context همین‌جا همهٔ روت‌های احرازشده را یک‌جا پوشش می‌دهد.
+    from ai.model_abstraction import set_ai_user_context
+
+    set_ai_user_context(user.id, user.school_id)
     return user
 
 
@@ -93,6 +102,11 @@ class RegisterRequest(BaseModel):
     grade: Optional[int] = Field(default=None, ge=1, le=12)
     major: Optional[str] = None
     full_name: str = ""
+    # فاز ۴۸ — فیلدهای تکمیلیِ ثبت‌نامِ سه نقش
+    subject: Optional[str] = Field(default=None, max_length=64)  # دبیر
+    school_name: Optional[str] = Field(default=None, max_length=200)  # مدیر مدرسه
+    province: Optional[str] = Field(default=None, max_length=100)
+    city: Optional[str] = Field(default=None, max_length=100)
 
 
 class LoginRequest(BaseModel):
@@ -102,14 +116,31 @@ class LoginRequest(BaseModel):
 
 @router.post("/register", status_code=201)
 def register(body: RegisterRequest, db: Session = Depends(get_db)):
-    if body.role not in VALID_ROLES:
-        raise HTTPException(status_code=422, detail=f"نقش نامعتبر است. نقش‌های مجاز: {sorted(VALID_ROLES)}")
-    if body.role == "student" and body.grade is None:
-        body.grade = 11  # پیش‌فرض معقول برای دانش‌آموز
+    if body.role not in REGISTERABLE_ROLES:
+        raise HTTPException(
+            status_code=422,
+            detail="ثبت‌نامِ عمومی فقط برای دانش‌آموز، دبیر و مدیر مدرسه ممکن است.",
+        )
+
+    if body.role == "student":
+        if body.grade is None:
+            body.grade = 11  # پیش‌فرض معقول برای دانش‌آموز
+        elif body.grade not in (10, 11, 12):
+            raise HTTPException(
+                status_code=422,
+                detail="پایهٔ تحصیلی معتبر نیست؛ دهم، یازدهم یا دوازدهم را انتخاب کنید.",
+            )
+
     if body.major is not None and body.major not in VALID_MAJORS:
         raise HTTPException(status_code=422, detail=f"رشته نامعتبر است. مقادیر مجاز: {sorted(VALID_MAJORS)}")
+
+    school_name = (body.school_name or "").strip()
+    if body.role == "school_admin" and not school_name:
+        raise HTTPException(status_code=422, detail="نام مدرسه برای ثبت‌نامِ مدیر مدرسه الزامی است.")
+
     if db.query(User).filter(User.username == body.username).first():
         raise HTTPException(status_code=409, detail="این نام کاربری قبلاً ثبت شده است.")
+
     user = User(
         username=body.username,
         password_hash=hash_password(body.password),
@@ -117,8 +148,26 @@ def register(body: RegisterRequest, db: Session = Depends(get_db)):
         grade=body.grade,
         major=body.major,
         full_name=body.full_name,
+        subject=(body.subject or "").strip() or None,
     )
     db.add(user)
+    db.flush()
+
+    # مدیر مدرسه: مدرسهٔ خودش را همین‌جا ساخته و به حسابش وصل می‌کنیم تا
+    # بلافاصله وارد داشبوردِ پرشده شود.
+    if body.role == "school_admin":
+        school = School(
+            name=school_name,
+            province=(body.province or "").strip(),
+            city=(body.city or "").strip(),
+            school_type="public",
+            gender="mixed",
+            creator_id=user.id,
+        )
+        db.add(school)
+        db.flush()
+        user.school_id = school.id
+
     db.commit()
     db.refresh(user)
     return {"user": user.to_public_dict(), "token": create_token(user)}

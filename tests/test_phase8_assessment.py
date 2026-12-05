@@ -2,7 +2,8 @@
 
 هر تست به یک ایرادِ مشاهده‌شده در اجرای واقعی گره خورده است:
 
-  ۱. مدل: پیش‌فرضِ ارزیابی دقیقاً ``deepseek/deepseek-v4.1-flash-1017``، بدونِ
+  ۱. مدل: پینِ ارزیابی دقیقاً ``deepseek/deepseek-v4.1-flash-1017`` و پینِ آزمونِ
+     کنکوری دقیقاً ``google/gemini-3.8-flash`` (بدونِ هیچ پسوندی)، بدونِ
      سوییچِ خاموش به مدل‌های رایگان، با ثبتِ هزینه/توکنِ همهٔ تلاش‌ها.
   ۲. کیفیتِ سؤال: Q1 تک‌پرسش و بی‌عدد، Q2 چهار گزینهٔ مستقل + کلیدِ معتبر،
      «مدار» به‌جای «دایره» در متنِ الکتریکی (و هندسه دست‌نخورده).
@@ -38,20 +39,26 @@ from reports.fa_map import scrub_english_leaks, fa_text
 # ۱) مدل — پین‌شدن، بدونِ سوییچِ خاموش، حسابداریِ تلاش‌ها
 # ═══════════════════════════════════════════════════════════════════════════
 def test_default_assessment_model_is_the_pinned_deepseek():
-    from config import settings
+    # شرطِ کاربر: مدلِ ارزیابی دقیقاً deepseek/deepseek-v4.1-flash-1017
+    pinned = ma.assessment_model_name()
+    assert pinned == "deepseek/deepseek-v4.1-flash-1017"
+    assert ":batch" not in pinned and ":free" not in pinned
 
-    pinned = settings.OPENROUTER_ASSESSMENT_MODEL
-    assert pinned.strip(), "مدل ارزیابی نباید خالی باشد"
-    # شرطِ کاربر: نسخهٔ دقیق، نه :batch و نه R1
-    if not pinned.startswith("deepseek/deepseek-v4.1-flash-1017"):
-        pytest.skip(f"override شده در محیط: {pinned}")
-    assert ":batch" not in pinned
-    assert "r1" not in pinned.lower()
+
+def test_exam_tasks_are_pinned_to_gemini_exact_id():
+    """گروهِ آزمون دقیقاً google/gemini-3.8-flash — بدونِ هیچ پسوندی (Real-time)."""
+    for task in ("generate_konkur_preview", "exam_generation", "exam_builder"):
+        pinned = ma.pinned_model_for_task(task)
+        assert pinned == "google/gemini-3.8-flash", f"پینِ {task} نادرست است: {pinned}"
+        assert ":" not in pinned, f"پسوندِ غیرمجاز در پینِ {task}: {pinned}"
 
 
 def test_assessment_tasks_are_routed_to_the_pinned_model():
     assert {"generate_test_booklet", "analyze_exam", "analyze_response"} <= ma.ASSESSMENT_TASKS
-    assert ma.assessment_model_name()
+    # همهٔ تسک‌های گروهِ ارزیابی (خانوادهٔ assessment/diagnostic) روی deepseek پین‌اند
+    for task in ("assessment", "analyze_response", "stage_evaluation", "diagnostic"):
+        assert ma.pinned_model_for_task(task) == "deepseek/deepseek-v4.1-flash-1017"
+    assert ma.assessment_model_name() == "deepseek/deepseek-v4.1-flash-1017"
 
 
 def test_pinned_model_never_silently_switches_to_a_free_model():
@@ -60,7 +67,7 @@ def test_pinned_model_never_silently_switches_to_a_free_model():
 
     class _Provider(ma.OpenRouterProvider):
         def __init__(self):
-            self.model_name = "deepseek/deepseek-v4.1-flash-1017"
+            self.model_name = "nvidia/nemotron-3-ultra-550b-a55b:free"
 
         def _post_chat_completion(self, prompt, temperature, model):
             calls.append(model)
@@ -311,7 +318,7 @@ OHM_ANSWERS = {
 
 
 class _Resp:
-    model_name = "deepseek/deepseek-v4.1-flash-1017"
+    model_name = "nvidia/nemotron-3-ultra-550b-a55b:free"
     cost_usd = 0.0
 
     def __init__(self, text: str) -> None:

@@ -298,8 +298,8 @@ def test_unknown_status_never_becomes_ambiguous_label():
 def test_model_name_prefers_real_usage():
     from reports.exam_report import _model_name
 
-    name = _model_name({}, {"models": ["deepseek/deepseek-v4.1-flash-1017"]})
-    assert name == "deepseek/deepseek-v4.1-flash-1017"
+    name = _model_name({}, {"models": ["nvidia/nemotron-3-ultra-550b-a55b:free"]})
+    assert name == "nvidia/nemotron-3-ultra-550b-a55b:free"
 
 
 def test_model_name_falls_back_to_pinned_setting():
@@ -321,7 +321,7 @@ def test_model_name_never_invents_a_model():
 # باگ ۴ — حکم و خلاصه باید با مراحل بخوانند
 # ─────────────────────────────────────────────────────────────────────────
 def test_illusion_requires_correct_mcq():
-    """بندِ ۴-الف: «توهمِ دانایی» فقط وقتی تست درست باشد."""
+    """بندِ ۴-الف: «فاصلهٔ تست و استدلال» فقط وقتی تست درست باشد."""
     per_question = [
         {"order": 1, "status": "HALF_CORRECT"},
         {"order": 2, "status": "WRONG"},   # تست غلط
@@ -335,7 +335,7 @@ def test_illusion_requires_correct_mcq():
 
 
 def test_illusion_allowed_when_mcq_correct_and_intuition_fails():
-    """تست درست + ضعف در مرحلهٔ شهودی ⇒ «توهمِ دانایی» مجاز است."""
+    """تست درست + ضعف در مرحلهٔ شهودی ⇒ «فاصلهٔ تست و استدلال» مجاز است."""
     per_question = [
         {"order": 1, "status": "HALF_CORRECT"},
         {"order": 2, "status": "CORRECT"},

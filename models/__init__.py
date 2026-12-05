@@ -8,7 +8,18 @@ from models.question import (
     STATUS_FA,
     Question,
 )
-from models.user import User, ROLE_STUDENT, ROLE_TEACHER, ROLE_ADMIN, VALID_ROLES, VALID_MAJORS
+from models.user import (
+    User,
+    ROLE_STUDENT,
+    ROLE_TEACHER,
+    ROLE_ADMIN,
+    ROLE_SCHOOL_STAFF,
+    ROLE_SCHOOL_ADMIN,
+    ROLE_SUPER_ADMIN,
+    VALID_ROLES,
+    VALID_MAJORS,
+)
+from models.school import Classroom, ClassroomTeacher, School
 from models.ai_log import AIUsageLog
 
 __all__ = [
@@ -28,7 +39,13 @@ __all__ = [
     "ROLE_STUDENT",
     "ROLE_TEACHER",
     "ROLE_ADMIN",
+    "ROLE_SCHOOL_STAFF",
+    "ROLE_SCHOOL_ADMIN",
+    "ROLE_SUPER_ADMIN",
     "VALID_ROLES",
     "VALID_MAJORS",
+    "School",
+    "Classroom",
+    "ClassroomTeacher",
     "AIUsageLog",
 ]

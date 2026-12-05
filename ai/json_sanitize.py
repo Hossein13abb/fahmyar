@@ -8,8 +8,11 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 from typing import Any, Optional
+
+logger = logging.getLogger(__name__)
 
 _FENCE_RE = re.compile(r"```(?:json|JSON|Json)?\s*(.*?)```", re.DOTALL)
 _LEADING_FENCE_RE = re.compile(r"^```(?:json|JSON|Json)?\s*")
@@ -17,6 +20,10 @@ _TRAILING_FENCE_RE = re.compile(r"\s*```\s*$")
 _TRAILING_COMMA_RE = re.compile(r",\s*([}\]])")
 _GREEDY_OBJ_RE = re.compile(r"\{.*\}", re.DOTALL)
 _GREEDY_ARR_RE = re.compile(r"\[.*\]", re.DOTALL)
+
+# تگ‌های تفکر مدل‌های استدلالی (مثل deepseek-r1، nemotron، qwq)
+_THINKING_TAG_RE = re.compile(r"</?think>.*?</think>", re.DOTALL | re.IGNORECASE)
+_THINKING_TAG_SINGLE = re.compile(r"</?think>", re.IGNORECASE)
 
 # دستورات LaTeX که اگر بدون بک‌اسلش تولید شده باشند (مثلاً sqrt{7} یا vec{a} یا begin{bmatrix}) باید بک‌اسلش بگیرند
 _BARE_LATEX_CMD_RE = re.compile(
@@ -26,9 +33,53 @@ _BARE_ENV_RE = re.compile(
     r"(?<![\\a-zA-Z])(begin|end)\s*\{([a-zA-Z]*matrix|array|aligned|cases)\}"
 )
 
+# ---------------------------------------------------------------------------
+# نرمال‌سازیِ ارقام فارسی/عربی در «مواضعِ ساختاریِ» JSON
+# ---------------------------------------------------------------------------
+#: برخی مدل‌ها (مانند gemini) طبقِ دستورِ «ارقام فارسی»، اعدادِ ساختاریِ JSON
+#: را هم فارسی می‌کنند («"id": ۳»، «"correct_answer": ۲») — این در نحوِ JSON
+#: نامعتبر است و json.loads را می‌شکند. این تابع فقط ارقامِ «بیرونِ رشته‌ها»
+#: را لاتین می‌کند تا محتوای متنی (که بعداً با to_persian_numbers فارسی
+#: می‌شود) دست‌نخورده بماند.
+_FA_STRUCTURAL_DIGIT_TRANS = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
+
+
+def normalize_structural_digits(text: str) -> str:
+    """ارقام فارسی/عربیِ خارج از رشته‌های JSON را به ارقام لاتین تبدیل می‌کند.
+
+    اسکنِ حالت‌آگاه: درونِ رشته‌های کوتیشن‌دار (با رعایت بک‌اسلشِ گریز) هیچ
+    تغییری اعمال نمی‌شود؛ فقط توکن‌های عددیِ ساختاری (مقادیر id و
+    correct_answer و …) نرمال می‌شوند.
+    """
+    if not text:
+        return text
+    out: list[str] = []
+    in_str = False
+    esc = False
+    for ch in text:
+        if in_str:
+            out.append(ch)
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+            continue
+        if ch == '"':
+            in_str = True
+            out.append(ch)
+            continue
+        out.append(ch.translate(_FA_STRUCTURAL_DIGIT_TRANS))
+    return "".join(out)
+
 
 def _extract_json_span(raw_text: str) -> str:
     text = str(raw_text or "").strip().lstrip("\ufeff")
+    # 1. حذف تگ‌های تفکر مدل‌های استدلالی
+    text = _THINKING_TAG_RE.sub("", text)
+    text = _THINKING_TAG_SINGLE.sub("", text)
+    # 2. حذف بلوک‌های مارک‌داون
     fence = _FENCE_RE.search(text)
     if fence:
         text = fence.group(1).strip()
@@ -70,19 +121,6 @@ _ASSIGN_LHS_RE = re.compile(r"([A-Za-z][A-Za-z0-9_]{0,4})\s*=\s*$")
 def _matrix_dims(n: int) -> list[tuple[int, int]]:
     """همهٔ ابعادِ ممکنِ ``r×c`` برای ``r*c == n``."""
     return [(r, n // r) for r in range(1, n + 1) if n % r == 0]
-
-
-def _guess_matrix_dims(n: int, prefer_column: bool) -> tuple[int, int]:
-    """حدسِ ابعادِ ماتریس از تعدادِ سلول‌ها.
-
-    اولویت: مربع‌ترین شکل، سپس — اگر بردارِ ستونی محتمل‌تر است — بلندترین.
-    برای ``n=9`` نتیجه ``۳×۳`` و برای ``n=3`` نتیجه ``۳×۱`` (بردارِ ستونی) است.
-    """
-    dims = _matrix_dims(n)
-    if not dims:
-        return (1, n)
-    dims.sort(key=lambda rc: (abs(rc[0] - rc[1]), -rc[1] if prefer_column else rc[1]))
-    return dims[0]
 
 
 def repair_flat_matrices(text: str) -> str:
@@ -255,6 +293,9 @@ def sanitize_json_string(raw_text: str) -> Any:
     extracted = _extract_json_span(raw_text)
     extracted = _TRAILING_COMMA_RE.sub(r"\1", extracted)
 
+    # 1.5 ارقام فارسی/عربیِ ساختاری (بیرونِ رشته‌ها) را لاتین کن تا json.loads نشکند
+    extracted = normalize_structural_digits(extracted)
+
     # 2. Fix duplicate or broken dollar signs (e.g. $\$ -> $)
     extracted = re.sub(r"\$\\+\$|\$\\\$|\$\$\$", "$", extracted)
     extracted = re.sub(r"\\+\$", "$", extracted)
@@ -271,6 +312,8 @@ def sanitize_json_string(raw_text: str) -> Any:
             cleaned_fallback = extracted.replace("\\", "\\\\").replace('\\\\"', '\\"')
             return restore_latex_commands(json.loads(cleaned_fallback))
         except Exception:
+            # لاگ کردن متن خام برای عیب‌یابی
+            logger.error(f"JSON Sanitization Failed. Raw text (first 2000 chars): {raw_text[:2000]}")
             raise ValueError(f"JSON Sanitization Failed: {str(e)}")
 
 
@@ -341,16 +384,77 @@ def extract_json_object(text: str) -> Optional[dict[str, Any]]:
     return None
 
 
+def _top_level_object_starts(text: str) -> tuple[list[int], int]:
+    """موقعیت شروع شیءهای سطح‌اول و عمقِ بازِ باقی‌مانده را برمی‌گرداند.
+
+    برای نجاتِ خروجی‌هایی که مدل بدون کروشهٔ آرایه و به‌صورت
+    «شیء، شیء، شیء» تولید می‌کند (`{...}, {...}, {...}`) یا آخرین شیء را
+    نیمه‌کاره رها می‌کند.
+    """
+    starts: list[int] = []
+    depth = 0
+    in_str = False
+    esc = False
+    for i, ch in enumerate(text):
+        if in_str:
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+            continue
+        if ch == '"':
+            in_str = True
+        elif ch == "{":
+            if depth == 0:
+                starts.append(i)
+            depth += 1
+        elif ch == "}" and depth > 0:
+            depth -= 1
+    return starts, depth
+
+
+def _salvage_object_list(text: str) -> list[Any]:
+    """آرایهٔ سؤال‌ها را از چند شیءِ پشت‌سرهم (بدون کروشه) بازیابی می‌کند."""
+    objs: list[Any] = []
+    for span in _balanced_objects(text):
+        obj = _try_dict(span)
+        if isinstance(obj, dict):
+            objs.append(obj)
+    starts, depth = _top_level_object_starts(text)
+    if depth > 0 and starts:
+        repaired = close_truncated_json(text[starts[-1] :])
+        if repaired:
+            obj = _try_dict(repaired)
+            if isinstance(obj, dict):
+                objs.append(obj)
+    return objs
+
+
 def extract_json_array(text: str) -> list[Any]:
-    """استخراج آرایهٔ JSON از خروجی مدل (با پشتیبانی از LaTeX و شیءِ حاوی کلید questions)."""
-    parsed = sanitize_json_string(text)
+    """استخراج آرایهٔ JSON از خروجی مدل (با پشتیبانی از LaTeX، شیءِ حاوی questions و چند شیءِ پشت‌سرهم)."""
+    parsed: Any = None
+    try:
+        parsed = sanitize_json_string(text)
+    except Exception:
+        parsed = None
     if isinstance(parsed, list):
         return parsed
     if isinstance(parsed, dict) and isinstance(parsed.get("questions"), list):
         return parsed["questions"]
+
+    # بازیابی خروجی‌هایی که مدل کروشهٔ آرایه را جا انداخته است: «{...}, {...}, {...}»
+    salvaged = _salvage_object_list(str(text or ""))
+    if salvaged:
+        return salvaged
+
     m = _GREEDY_ARR_RE.search(text or "")
     if m:
-        arr = sanitize_json_string(m.group(0))
+        try:
+            arr = sanitize_json_string(m.group(0))
+        except Exception:
+            arr = None
         if isinstance(arr, list):
             return arr
     raise ValueError("خروجی مدل آرایهٔ JSON معتبری نیست.")

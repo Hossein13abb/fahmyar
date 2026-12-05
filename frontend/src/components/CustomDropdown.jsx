@@ -6,7 +6,8 @@ import { Check, ChevronDown } from 'lucide-react'
  * دکمهٔ اصلی و منوی بازشونده هر دو کاملاً گرد (rounded-2xl / rounded-xl) هستند
  * و در هیچ حالتی گوشهٔ تیزی دیده نمی‌شود.
  *
- * options: [{ value, label, disabled? }]
+ * options: [{ value, label, disabled? , ...فیلدهای دلخواه }]
+ * renderOption: (option) => ReactNode — برای گزینه‌های چندخطی/غنی (اختیاری).
  */
 export default function CustomDropdown({
   id,
@@ -17,7 +18,11 @@ export default function CustomDropdown({
   disabled = false,
   className = '',
   buttonClassName = '',
+  menuClassName = '',
   ariaLabel,
+  compact = false,
+  bare = false,
+  renderOption,
 }) {
   const [open, setOpen] = useState(false)
   const [activeIndex, setActiveIndex] = useState(-1)
@@ -86,6 +91,12 @@ export default function CustomDropdown({
     }
   }
 
+  const buttonBase = bare
+    ? 'flex w-full items-center justify-between gap-1 bg-transparent text-[11px] font-black text-emerald-900 focus:outline-none disabled:cursor-not-allowed disabled:opacity-60'
+    : `flex w-full items-center justify-between gap-2 rounded-2xl border border-slate-200/80 bg-white text-right text-brand-900 shadow-sm transition hover:border-brand-200 focus:border-brand-400 focus:outline-none disabled:cursor-not-allowed disabled:opacity-60 ${
+        compact ? 'px-2.5 py-1.5 text-[12px] font-black text-brand-950' : 'px-4 py-3 text-[15px] leading-7'
+      }`
+
   return (
     <div ref={ref} className={`relative ${className}`}>
       {/* ── دکمهٔ اصلی ── */}
@@ -99,14 +110,16 @@ export default function CustomDropdown({
         disabled={disabled}
         onClick={() => setOpen((v) => !v)}
         onKeyDown={onButtonKeyDown}
-        className={`flex w-full items-center justify-between gap-2 rounded-2xl border border-slate-200/80 bg-white px-4 py-3 text-right text-[15px] leading-7 text-brand-900 shadow-sm transition hover:border-brand-200 focus:border-brand-400 focus:outline-none disabled:cursor-not-allowed disabled:opacity-60 ${buttonClassName}`}
+        className={`${buttonBase} ${buttonClassName}`}
       >
         <span className={`truncate ${selected ? 'font-bold' : 'text-slate-400'}`}>
           {selected ? selected.label : placeholder}
         </span>
         <ChevronDown
           aria-hidden="true"
-          className={`h-5 w-5 shrink-0 text-slate-400 transition-transform duration-200 ${open ? 'rotate-180 text-brand-600' : ''}`}
+          className={`shrink-0 text-slate-400 transition-transform duration-200 ${
+            compact || bare ? 'h-4 w-4' : 'h-5 w-5'
+          } ${open ? 'rotate-180 text-brand-600' : ''}`}
         />
       </button>
 
@@ -118,7 +131,7 @@ export default function CustomDropdown({
           aria-label={ariaLabel}
           tabIndex={-1}
           onKeyDown={onMenuKeyDown}
-          className="absolute z-50 mt-2 max-h-64 w-full origin-top animate-fade-up overflow-auto rounded-2xl border border-slate-100 bg-white p-1.5 shadow-lift ring-1 ring-black/5"
+          className={`absolute top-full z-50 mt-2 max-h-64 min-w-full origin-top animate-fade-up overflow-auto rounded-2xl border border-slate-200 bg-white p-1.5 shadow-2xl ring-1 ring-black/5 ${menuClassName}`}
         >
           {options.length === 0 && (
             <li className="rounded-xl px-3 py-2.5 text-[12px] text-slate-400">موردی برای نمایش نیست.</li>
@@ -133,11 +146,15 @@ export default function CustomDropdown({
                   disabled={opt.disabled}
                   onClick={() => choose(opt)}
                   onMouseEnter={() => setActiveIndex(i)}
-                  className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-right text-[13px] leading-6 transition-colors disabled:opacity-40 ${
-                    isActive ? 'bg-brand-50 text-brand-900' : 'text-slate-700'
+                  className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl p-3 text-right text-[13px] leading-6 transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
+                    isActive ? 'bg-brand-50 text-brand-900' : 'text-slate-700 hover:bg-emerald-50'
                   }`}
                 >
-                  <span className="truncate">{opt.label}</span>
+                  {renderOption ? (
+                    <span className="min-w-0 flex-1">{renderOption(opt)}</span>
+                  ) : (
+                    <span className="min-w-0 flex-1 truncate">{opt.label}</span>
+                  )}
                   {isSelected && <Check className="h-4 w-4 shrink-0 text-brand-600" strokeWidth={2.5} />}
                 </button>
               </li>

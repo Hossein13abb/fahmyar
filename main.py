@@ -31,6 +31,12 @@ async def lifespan(app: FastAPI):
 
             print("🌱 پایگاه داده خالی است — در حال seed کردن داده‌های اولیه…")
             seed_all(db=db)
+        # فاز سوپرادمین — سینکِ یک‌بارهٔ لاگ‌های AI با کاربر/مدرسه (idempotent)
+        from models.ai_log import backfill_school_attribution
+
+        stats = backfill_school_attribution(db)
+        if any(stats.values()):
+            print(f"[AI-LOG] backfill school attribution: {stats}")
     finally:
         db.close()
 
@@ -79,6 +85,10 @@ from api.routes_admin import router as admin_router  # noqa: E402
 from api.routes_tutor import router as tutor_router  # noqa: E402
 from api.routes_assignments import router as assignments_router  # noqa: E402
 from api.routes_exams import router as exams_router  # noqa: E402
+from api.routes_schools import router as schools_router  # noqa: E402
+from api.routes_super_admin import router as super_admin_router  # noqa: E402
+from api.routes_question_bank import router as question_bank_router  # noqa: E402
+from api.routes_support import router as support_router  # noqa: E402
 
 app.include_router(auth_router)
 app.include_router(ai_models_router)
@@ -88,6 +98,10 @@ app.include_router(admin_router)
 app.include_router(tutor_router)
 app.include_router(assignments_router)
 app.include_router(exams_router)
+app.include_router(schools_router)
+app.include_router(super_admin_router)
+app.include_router(question_bank_router)
+app.include_router(support_router)
 
 
 @app.get("/", tags=["meta"])
